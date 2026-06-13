@@ -1,0 +1,26 @@
+# Build outputs
+dist/
+bin/
+*.test
+
+# Local secrets
+.env
+*.env
+config.toml
+configs/config.local.toml
+*.local.toml
+
+# Logs
+*.log
+
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+
+# Reference repositories are local-only.
+# Do not commit third-party source code into this public repo.
+references/*/
+!references/README.md
