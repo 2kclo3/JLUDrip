@@ -37,6 +37,10 @@ challenge_version = "0x6a"
 auth_version = "0x6a00"
 adapter_num = "0x05"
 bind_local_port = true
+# Whether the server requires source port 61440 is still unverified. When this
+# is true, a bind conflict is an error; JLUDrip will not fall back to a random
+# source port. Set false only as an explicit, single-profile test choice.
+local_port = 61440
 keepalive_version = "0xdc02"
 control_check_status = "0x20"
 ip_dog = "0x01"

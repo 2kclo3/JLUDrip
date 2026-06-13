@@ -36,7 +36,50 @@
 
 完成标准：本地假服务器可覆盖成功、超时、错误码、畸形响应、断线和取消；无 goroutine 泄漏或忙循环。
 
-## 阶段 4：Linux 集成
+状态：**已完成（仅本地合成测试）**。
+
+已完成内容：
+
+- 可取消、带 deadline、保留来源地址的普通 UDP transport。
+- 可重置且可注入随机源的指数退避。
+- Challenge -> Login -> Online、周期心跳、失败阈值和重连状态机。
+- context 取消与短超时 best-effort logout。
+- localhost fake server：正常、登录拒绝、challenge 超时、login 短包、心跳失败、错误来源、取消和 logout 超时。
+- race 测试验证状态查询、统计和退出路径；合成测试不确认任何真实协议常量。
+
+## 阶段 4：受控现场实测准备
+
+状态：**已完成实现（尚未访问真实 JLU.PC 服务）**。
+
+本阶段不是公开发布，也不应直接开启长期无人值守认证。已实现一个显式、一次性、可审计的现场测试模式：
+
+- 必须由用户明确提供配置和启用开关，默认 CLI 仍不发真实认证包。
+- 每次测试限定单次 Challenge/Login/少量心跳/Logout，并设置总超时和请求次数上限。
+- 只记录脱敏状态、响应类型、长度和结论，不记录完整数据包或会话材料。
+- 每次只验证一个待确认项，避免自动轮询 MAC、IP 或多个 profile。
+- 先验证服务端端点、源端口和响应结构，再验证心跳及恢复行为。
+- 现场结果经人工审查后再更新 profile；本地 fake server 通过不能把常量标记为 confirmed。
+
+具体完成内容：
+
+- `jludrip probe` 的 challenge/login/heartbeat/logout/full 手动阶段选择。
+- 非 localhost 目标的显式真实网络确认，以及 DNS 前置拒绝路径。
+- 请求数、总时限、I/O 时限和心跳轮数硬上限。
+- 单一配置 profile、确定性源端口绑定和无自动回退策略。
+- 脱敏文本/JSON 结果；不保留原始报文或会话材料。
+- localhost fake server 覆盖 challenge、login、full、超时、登录拒绝和 logout 超时。
+
+## 下一阶段：受控现场实测
+
+下一阶段应由用户在本人授权的 Pop!_OS 目标机和 JLU.PC 网络中手动执行，不是公开发布：
+
+1. 先运行 `check-config` 与 `inspect-net`，人工确认接口和遮盖后的网络选择。
+2. 执行 `probe --stage challenge --confirm-real-network`，核对响应类型和长度结论。
+3. challenge 成功后手动执行 `stage=login`；确认无策略拒绝后再执行单轮 `stage=full`。
+4. 人工审查脱敏输出，只把结论写入协议文档，不提交原始输出或任何敏感材料。
+5. 将实测通过的唯一环境记录为 “validated on current environment”，未验证字段继续保持 unverified。
+
+## 阶段 5：Linux 集成
 
 - 增加纯 Go linux/amd64 构建和 CI。
 - 编写 systemd unit、专用用户安装说明和加固选项。
@@ -45,7 +88,7 @@
 
 完成标准：静态单二进制可在 x86_64 Pop!_OS 以低权限用户运行，并能由 systemd 管理。
 
-## 阶段 5：现场稳定性验证
+## 阶段 6：现场稳定性验证
 
 - 验证正常登录、心跳和注销。
 - 验证开机、进程重启、Wi-Fi 断开/恢复、DHCP 变化、挂起/恢复。
@@ -54,13 +97,4 @@
 
 完成标准：所有恢复场景自动回到 Online，策略错误不会产生高频请求。
 
-## 下一阶段优先顺序
-
-1. `internal/protocol` 的纯算法和包编解码。
-2. `internal/config` 的校验与日志脱敏。
-3. `internal/netinfo` 的接口/IP/MAC 确定性选择。
-4. 本地 UDP 假服务器和状态机测试基础设施。
-5. `internal/session` 的网络状态机与退避。
-
-在协议 profile 未经现场确认前，不应先写 systemd 安装器或大规模网络循环；先把纯协议边界和测试向量做准。
-
+在协议 profile 未经现场确认前，不应先写 systemd 安装器、公开发布包或长期网络循环。下一项工作仅是目标机上的受控、人工现场验证。

@@ -18,3 +18,5 @@ name = "jlu-current-unverified"
 challenge_version = "broken"
 auth_version = "broken"
 adapter_num = "broken"
+bind_local_port = true
+local_port = 70000

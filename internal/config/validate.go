@@ -87,6 +87,12 @@ func (p ProfileConfig) validate() error {
 	if _, err := p.AdapterNumByte(); err != nil {
 		return fmt.Errorf("adapter_num: %w", err)
 	}
+	if p.BindLocalPort && (p.LocalPort < 1 || p.LocalPort > 65535) {
+		return fmt.Errorf("local_port must be in range 1..65535 when bind_local_port is true")
+	}
+	if !p.BindLocalPort && (p.LocalPort < 0 || p.LocalPort > 65535) {
+		return fmt.Errorf("local_port must be zero or in range 1..65535")
+	}
 	if _, err := parseHexBytes(p.KeepAliveVersion, 2); err != nil {
 		return fmt.Errorf("keepalive_version: %w", err)
 	}

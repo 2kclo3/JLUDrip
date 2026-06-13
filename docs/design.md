@@ -112,3 +112,20 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 - 集成测试：本地 UDP 假服务器和完全合成的数据；不保存真实抓包。
 - 现场测试：只在用户授权账号和设备上进行，结果只记录字段结论和脱敏摘要。
 
+## 第三阶段实现状态
+
+当前已实现可取消的普通 IPv4 UDP transport、指数退避、串行 session 状态机和仅监听 `127.0.0.1` 随机端口的合成 fake server。
+
+- transport 为每次读写同时设置内部 deadline 和 context deadline，并返回数据报来源地址。
+- session 在每次重新认证前清空 salt、摘要、tail、keepalive version 和序号等旧材料。
+- 心跳连续失败达到阈值后进入 `Reconnecting`，退避后重新 Challenge/Login。
+- context 取消后进入 `Stopping`，仅在已有活动会话时执行短超时 best-effort logout。
+- fake server 只验证请求类型顺序与长度，不保存或输出认证字段内容。
+
+这些测试验证的是本项目内部状态机、取消和边界处理，不验证当前 JLU.PC 服务端协议。所有 profile 常量继续保持 unverified。
+
+## 受控 Probe 实现状态
+
+`internal/probe` 在 session 长期运行路径之外提供一次性验证流程。CLI 必须显式选择阶段并为非 localhost 目标提供确认开关；probe 只使用配置中的单一 profile 和服务端端点。请求总数、总时限、I/O 时限及心跳轮数均有硬上限，清理型 logout 也是有界 best-effort 操作。
+
+结果模型只保存脱敏网络标识、响应类型、响应长度、耗时、错误类别和有限观察结论，不保存原始报文或会话材料。真实 UDP transport 可由 probe 使用，但自动测试仍只连接 localhost fake server。该实现用于验证当前 profile，不会自动搜索替代常量。

@@ -186,3 +186,14 @@ keep38 -> [keep40_extra] -> keep40 type 1 -> keep40 type 3 -> wait 20s
 11. 密码超过 16 字节、非 ASCII 凭据和用户名长度边界。
 12. logout 是否必须使用新 challenge，以及服务端无响应时的容错。
 
+## 合成测试说明
+
+项目现有 fake server 只生成满足解析边界的人工数据，用于验证 Challenge/Login/Heartbeat/Logout 的调用顺序、包长、来源地址过滤、超时和取消行为。它不模拟当前 JLU.PC 的真实实现，不能用于确认 challenge/auth/adapter 常量、固定客户端标识、源端口要求、extra 周期或 CRC 兼容性。
+
+## 受控现场验证模式
+
+`jludrip probe` 现可对配置中的唯一 profile 做有界验证。默认只执行 Challenge；`login`、`heartbeat`、`logout` 和 `full` 必须由用户手动选择。`full` 不启动长期心跳，只完成有限步骤并尝试有界 logout。失败时不会自动切换 challenge version、auth version、adapter、源端口模式、MAC、IP 或客户端标识。
+
+probe 只记录脱敏元数据和结构化结论，例如响应类型、长度、耗时及错误类别，不保留原始数据报。即使 localhost fake server 全部通过，以下内容仍为 **unverified**：challenge version、auth version、adapter number、control check status、IP dog、初始 keepalive version、固定 OS/客户端标识区、本地源端口 `61440` 要求、keep40 extra 策略、type 3 CRC 兼容性、心跳间隔及服务端实际响应布局。
+
+只有用户在本人授权的当前 JLU.PC 环境中按 challenge 到 full 的顺序完成实测，并人工审查脱敏结果后，文档才能记录“validated on current environment”。该表述也不代表对其他校区、网络升级或未来环境永久有效。

@@ -1,5 +1,7 @@
 # Pop!_OS / Ubuntu 部署设计
 
+> 当前版本仅提供受控、一次性的 `probe` 现场验证模式，尚不应安装为 systemd 长期服务。下文 systemd、dispatcher 和 sleep hook 内容仍是后续设计，不是本阶段的安装步骤。
+
 ## 构建目标
 
 开发机为 Apple Silicon macOS，运行机为 x86_64 Pop!_OS。Go 实现必须保持纯 Go，不引入 CGO 依赖。
@@ -139,3 +141,8 @@ systemctl show jludrip.service -p NRestarts
 
 部署验收应覆盖开机、服务重启、Wi-Fi 断开/恢复、DHCP 变化、挂起/恢复和长时间心跳。不得通过记录完整认证包来证明成功。
 
+## 当前目标机验证顺序
+
+在 x86_64 Pop!_OS 目标机上先使用权限为 `0600` 的配置文件运行 `check-config` 和 `inspect-net`。确认接口、遮盖后的绑定地址和 MAC 选择符合预期后，显式执行 `probe --stage challenge --confirm-real-network`。只有 challenge 的脱敏结构与当前环境一致时，才手动继续 `stage=login`，最后执行单轮 `stage=full`。
+
+probe 不应由 systemd 自动反复启动，也不应加入 NetworkManager dispatcher 或 sleep hook。现场结果只用于人工确认当前唯一 profile；失败时检查配置和 profile，不自动枚举替代常量。确认完成前，所有常量及本地源端口要求仍标记为 unverified。

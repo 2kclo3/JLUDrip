@@ -45,6 +45,7 @@ type ProfileConfig struct {
 	AuthVersion        string `toml:"auth_version"`
 	AdapterNum         string `toml:"adapter_num"`
 	BindLocalPort      bool   `toml:"bind_local_port"`
+	LocalPort          int    `toml:"local_port"`
 	KeepAliveVersion   string `toml:"keepalive_version"`
 	ControlCheckStatus string `toml:"control_check_status"`
 	IPDog              string `toml:"ip_dog"`
@@ -83,6 +84,7 @@ func Default() Config {
 			AuthVersion:        "0x6a00",
 			AdapterNum:         "0x05",
 			BindLocalPort:      true,
+			LocalPort:          DefaultPort,
 			KeepAliveVersion:   "0xdc02",
 			ControlCheckStatus: "0x20",
 			IPDog:              "0x01",

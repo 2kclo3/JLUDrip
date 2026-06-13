@@ -64,6 +64,12 @@ JLUDrip 只完成用户本人账号的正常校园网认证。项目不得加入
 - 重试有退避和上限，防止配置错误时持续冲击认证服务器。
 - 解析函数不得 panic；模糊测试覆盖短包和畸形包。
 
+## 本地网络测试边界
+
+第三阶段集成测试只允许连接测试进程创建的 `127.0.0.1` 随机 UDP 端口。fake server 使用人工合成响应，不包含真实账号、MAC、IP、salt、tail 或抓包，也不会记录收到的完整请求。
+
+真实 UDP transport 虽已实现，但 CLI 的 `run` 仍不可用于部署，不会由默认测试连接配置中的认证服务器。localhost 测试通过不表示任何 unverified profile 常量已获现场确认。
+
 ## systemd 加固建议
 
 在不影响读取配置、网络接口和 UDP 通信的前提下，部署 unit 可使用：
@@ -86,3 +92,10 @@ UMask=0077
 
 程序不需要可写系统目录。dispatcher 和 sleep hook 即使由 root 触发，也只允许调用 `systemctl try-restart jludrip.service`，不得读取或拼接凭据。
 
+## 受控 Probe 边界
+
+`probe` 是一次性现场验证工具，不是正式认证服务。非 localhost 目标必须显式传入 `--confirm-real-network`，且确认检查发生在 DNS 解析、接口检查和 UDP 建连之前。它只使用配置中的单一 `server:port` 和单一 profile，不扫描服务器、不枚举 profile、不轮换 MAC/IP，也不在源端口冲突时自动回退。
+
+每次 probe 同时受总请求数、总时限、单次 I/O 时限和最多三轮心跳约束。`full` 最多执行一次 Challenge/Login、有限心跳和有界 best-effort logout，不进入长期循环。JSON 与文本输出只包含响应类型、长度、耗时、错误类别和遮盖后的网络标识；不保存原始请求、原始响应或会话材料。
+
+真实 probe 输出也应按敏感数据处理。提交 issue、文档或版本库前必须人工审查，不得包含凭据、完整网络标识、原始报文或可用于离线分析认证的信息。
