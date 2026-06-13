@@ -1,0 +1,141 @@
+# Pop!_OS / Ubuntu 部署设计
+
+## 构建目标
+
+开发机为 Apple Silicon macOS，运行机为 x86_64 Pop!_OS。Go 实现必须保持纯 Go，不引入 CGO 依赖。
+
+交叉编译命令计划：
+
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+  go build -trimpath -ldflags='-s -w' -o dist/jludrip ./cmd/jludrip
+```
+
+如需可复现版本信息，应通过 `-ldflags` 注入不含用户名、主机名和本地路径的版本/提交号。`-trimpath` 防止开发机路径进入二进制。
+
+在 Linux 目标机验证：
+
+```bash
+file /usr/local/bin/jludrip
+ldd /usr/local/bin/jludrip
+/usr/local/bin/jludrip --version
+```
+
+预期为 x86-64 ELF；`ldd` 应报告非动态可执行文件。最终发布同时提供 SHA-256 校验值。不能只在 macOS 上构建成功就视为可部署，至少需要 linux/amd64 CI 和目标机冒烟测试。
+
+## 文件布局
+
+建议：
+
+```text
+/usr/local/bin/jludrip
+/etc/jludrip/config.toml
+/etc/systemd/system/jludrip.service
+/etc/NetworkManager/dispatcher.d/90-jludrip
+/usr/lib/systemd/system-sleep/jludrip
+```
+
+二进制由 root 安装但不可由服务用户修改。配置权限为 `0600`，不得将密码放入 unit、hook 或命令行。
+
+## 专用用户
+
+创建无登录 shell、无 home 的系统用户，例如 `jludrip`。该用户只需：
+
+- 读取受限配置文件。
+- 读取网络接口的公开属性。
+- 创建普通 IPv4 UDP socket。
+
+不加入 `sudo`、`adm`、`netdev` 等额外组，不授予 capability。普通用户绑定 UDP `61440` 不需要 root，因为端口高于 1024。
+
+## systemd 服务
+
+计划 unit：
+
+```ini
+[Unit]
+Description=JLU.PC DrCOM UDP authentication client
+Wants=network-online.target
+After=NetworkManager.service network-online.target
+
+[Service]
+Type=simple
+User=jludrip
+Group=jludrip
+ExecStart=/usr/local/bin/jludrip --config /etc/jludrip/config.toml
+Restart=always
+RestartSec=5s
+TimeoutStopSec=8s
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+LimitCORE=0
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`Restart=always` 是进程级兜底；程序本身应在网络瞬断时留在进程内退避重连。这样不会把普通 Wi-Fi 抖动变成 systemd 高频拉起。
+
+## NetworkManager Dispatcher
+
+dispatcher hook 的职责很窄：当目标接口发生 `up`、`dhcp4-change` 或 `connectivity-change` 时，执行：
+
+```bash
+systemctl try-restart jludrip.service
+```
+
+对于 `down` 事件可选择停止或重启后让程序进入等待网络状态。首版建议只在接口恢复或地址变化时重启，以便重新绑定地址并清空旧会话。
+
+hook 必须：
+
+- 检查接口名是否与部署配置一致。
+- 不读取配置密码，不向日志输出环境变量。
+- 不调用客户端自身的 shell 子命令。
+- 快速返回，不等待认证完成。
+
+NetworkManager dispatcher 通常以 root 运行，因此脚本必须由 root 拥有且不可被普通用户写入。
+
+## systemd Sleep Hook
+
+挂起前网络通常不可用，强行 logout 不可靠。sleep hook 设计为：
+
+- `pre`：可选地停止服务，给进程一个短暂的 best-effort logout 机会。
+- `post`：`systemctl try-restart jludrip.service`，强制重新探测接口、Challenge 和 Login。
+
+hook 同样不接触凭据。若验证发现 NetworkManager 已稳定产生恢复事件，可保留 sleep hook 作为明确的恢复兜底。
+
+## 恢复场景
+
+| 场景 | 恢复路径 |
+| --- | --- |
+| 开机 | `multi-user.target` 启动服务；等待网络后认证 |
+| 进程崩溃 | systemd `Restart=always` |
+| Wi-Fi 短暂丢包 | 程序心跳失败阈值 + 内部重连 |
+| Wi-Fi 断开再连接 | dispatcher 重启服务，重新绑定和登录 |
+| DHCP 地址变化 | `dhcp4-change` 触发重启，旧会话作废 |
+| 系统挂起恢复 | sleep hook `post` 重启服务 |
+| 认证服务器暂时不可达 | 内部指数退避，不退出或紧密轮询 |
+| 配置错误/策略拒绝 | 脱敏告警，低频等待；避免重试风暴 |
+
+## 运维检查
+
+日志只通过 journald 输出脱敏状态。建议检查：
+
+```bash
+systemctl status jludrip.service
+journalctl -u jludrip.service --since today
+systemctl show jludrip.service -p NRestarts
+```
+
+部署验收应覆盖开机、服务重启、Wi-Fi 断开/恢复、DHCP 变化、挂起/恢复和长时间心跳。不得通过记录完整认证包来证明成功。
+

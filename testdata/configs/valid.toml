@@ -1,0 +1,29 @@
+server = "auth.example.invalid"
+port = 61440
+
+username = "synthetic_user"
+password = "synthetic-secret"
+
+interface = "test0"
+bind_ip = "192.0.2.10"
+mac = "02:00:00:00:00:01"
+
+hostname = "synthetic-host"
+os_info = "Linux"
+heartbeat_interval = "20s"
+
+[reconnect]
+initial_delay = "1s"
+max_delay = "60s"
+multiplier = 2.0
+jitter = 0.2
+
+[profile]
+name = "jlu-current-unverified"
+challenge_version = "0x6a"
+auth_version = "0x6a00"
+adapter_num = "0x05"
+bind_local_port = true
+keepalive_version = "0xdc02"
+control_check_status = "0x20"
+ip_dog = "0x01"

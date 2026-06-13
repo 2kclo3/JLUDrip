@@ -1,0 +1,20 @@
+server = "auth.example.invalid"
+port = 70000
+username = ""
+password = ""
+interface = ""
+bind_ip = "not-an-ip"
+mac = "not-a-mac"
+heartbeat_interval = "1s"
+
+[reconnect]
+initial_delay = "1ms"
+max_delay = "1ms"
+multiplier = 0.0
+jitter = 2.0
+
+[profile]
+name = "jlu-current-unverified"
+challenge_version = "broken"
+auth_version = "broken"
+adapter_num = "broken"

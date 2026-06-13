@@ -1,0 +1,114 @@
+# JLUDrip 设计
+
+## 目标
+
+JLUDrip 是单用途、无界面、非 root 的 JLU.PC DrCOM D 版 UDP 客户端。它只向显式配置的认证服务器发送认证和心跳数据，由 systemd 管理生命周期，适合在 x86_64 Pop!_OS / Ubuntu 无头主机长期运行。
+
+非目标包括 802.1x、PPPoE、raw socket、账号共享、设备限制绕过、Web/GUI 管理、内置 daemon、PID 文件和任意脚本执行。
+
+## 建议目录结构
+
+第一阶段只创建文档。下一阶段可按以下结构逐步落地：
+
+```text
+JLUDrip/
+  cmd/
+    jludrip/             # 参数解析、信号处理、进程入口
+  internal/
+    config/              # 配置加载、默认值、校验、敏感字段遮盖
+    netinfo/             # 接口、IPv4、MAC、路由选择
+    protocol/            # 纯包编码/解码、摘要和校验算法
+    session/             # Challenge/Login/Heartbeat/Logout 状态机
+    retry/               # 退避、抖动、错误分类
+    logging/             # 结构化且脱敏的日志辅助
+  testdata/              # 人工构造的无真实凭据协议向量
+  packaging/
+    systemd/             # unit 模板
+    NetworkManager/      # dispatcher hook 模板
+    system-sleep/        # sleep hook 模板
+  docs/
+```
+
+`internal/protocol` 不负责网络重试，`internal/session` 不自行读取系统配置，`cmd` 不包含协议细节。这样可以用纯单元测试验证字节布局，而不需要真实账号或网络。
+
+## 配置模型
+
+建议使用单一、只读配置文件，例如 `/etc/jludrip/config.toml`。启动时完整校验，运行中不隐式扫描其他目录。
+
+| 字段 | 必需性 | 自动检测 | 设计建议 |
+| --- | --- | --- | --- |
+| `server` | 必须 | 不自动发现 | 可写域名或 IPv4；只连接此值解析出的地址 |
+| `port` | 可默认 | 否 | 默认 `61440`，范围 `1..65535` |
+| `username` | 必须 | 否 | 禁止写入日志 |
+| `password` | 必须 | 否 | 禁止写入日志；配置文件权限必须严格 |
+| `interface` | 条件必需 | 可以 | 单一明确默认路由时可检测；多网卡服务器建议显式配置 |
+| `bind_ip` | 可选 | 可以 | 默认从 `interface` 的活动 IPv4 获取；显式值必须属于该接口 |
+| `mac` | 条件必需 | 可以 | 默认读取 `interface` 硬件地址；若账号绑定记录不同则由用户显式配置，绝不猜测或轮换 |
+| `hostname` | 可选 | 可以 | 默认 `os.Hostname()`；按协议字节上限校验并截断前先报错 |
+| `os_info` | 可选 | 部分 | 使用经过实测的兼容 profile；不把任意本机信息塞入固定协议区 |
+| `heartbeat_interval` | 可默认 | 否 | 默认 `20s`；设置合理下限，避免压测服务器 |
+| `reconnect_backoff` | 可默认 | 否 | 建议含 initial/max/multiplier/jitter，默认 `1s/60s/2/20%` |
+
+自动检测失败必须明确报错，不能退回随机接口、随机 MAC 或 `0.0.0.0` 后继续认证。`bind_ip` 和协议中的 client IP 是不同概念：前者选择本地 socket，后者优先采用 challenge 响应。
+
+## 兼容 Profile
+
+由于参考实现常量冲突，协议常量不应散落在代码中。建议内部定义一个 JLU profile，集中管理：
+
+- challenge version byte
+- control check
+- adapter number
+- auth version
+- login 固定 OS/客户端标识区
+- keepalive 初始版本
+- keep40 extra 策略
+- checksum/CRC 字节序
+
+第一版只提供一个经当前 JLU.PC 实测的 profile。不要通过自动轮询多个 profile 来规避服务端策略；只有在明确协议升级兼容需求下，才允许用户显式选择受支持 profile。
+
+## 网络与会话状态
+
+建议状态：
+
+```text
+Starting -> WaitingForNetwork -> Challenging -> LoggingIn -> Online
+Online -> Reconnecting -> WaitingForNetwork/Challenging
+Any -> Stopping -> BestEffortLogout -> Stopped
+```
+
+关键约束：
+
+- 一个进程只维护一个 UDP socket 和一个活动会话。
+- 每个会话拥有独立的 salt、`md5a`、`tail1`、`tail2`、keepalive version 和序号。
+- socket 重建、接口地址变化或重新登录时，旧会话材料全部清零或丢弃。
+- 所有网络操作都有 deadline，并响应 `context.Context` 取消。
+- 接收数据报必须验证来源、最小长度、消息类型和当前状态。
+- 正常停止最多等待一个短超时执行 logout，不影响 systemd 停止进程。
+
+## 错误分类
+
+- `ConfigError`：字段缺失、格式错误、接口不存在、MAC/IP 不匹配本机配置。启动失败。
+- `CredentialOrPolicyError`：密码错误、账号冻结、IP/MAC 绑定拒绝、客户端版本拒绝。记录脱敏原因，低频等待。
+- `TransientNetworkError`：超时、网络不可达、DNS 暂时失败、接口未就绪。内部退避重连。
+- `ProtocolError`：短包、未知响应、状态不一致。有限重试后重建会话。
+- `InternalError`：不变量破坏。退出，由 systemd 拉起并保留可诊断日志。
+
+## 稳定运行策略
+
+- 心跳周期由单一计时器驱动，不累积 goroutine。
+- 连续心跳失败阈值建议默认为 3；达到阈值后完整重登。
+- 退避使用单调时钟和抖动，并可被网络恢复事件提前唤醒。
+- DNS 在每次新会话前重新解析；会话中固定使用已验证端点，避免响应来源漂移。
+- NetworkManager dispatcher 与 system sleep hook 只负责 `try-restart` systemd 服务，不传递凭据。
+- systemd 使用 `Restart=always` 处理崩溃或进程退出；常规断线优先由程序内部恢复。
+- 记录状态变化、错误类别、重试次数和延迟，不记录凭据、完整包或会话 token。
+
+## 测试设计
+
+- 表驱动单元测试：MD5 拼接、ROR、checksum、CRC、各包长度和字段偏移。
+- 解码健壮性测试：短包、错误类型、错误来源、超长数据报。
+- 状态机测试：超时、错误码分类、连续心跳失败、取消和 logout 超时。
+- 模糊测试：所有响应解析器，确保不 panic、不越界。
+- 集成测试：本地 UDP 假服务器和完全合成的数据；不保存真实抓包。
+- 现场测试：只在用户授权账号和设备上进行，结果只记录字段结论和脱敏摘要。
+
