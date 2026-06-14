@@ -60,11 +60,11 @@ func ProfileFromConfig(cfg config.ProfileConfig) (drcomd.Profile, error) {
 	if err != nil {
 		return drcomd.Profile{}, err
 	}
-	keepAlive, err := cfg.KeepAliveVersionBytes()
+	keepAlive, err := cfg.InitialKeepAliveVersionBytes()
 	if err != nil {
 		return drcomd.Profile{}, err
 	}
-	control, err := cfg.ControlCheckStatusByte()
+	control, err := cfg.ControlCheckByte()
 	if err != nil {
 		return drcomd.Profile{}, err
 	}

@@ -40,15 +40,15 @@ type ReconnectConfig struct {
 }
 
 type ProfileConfig struct {
-	Name               string `toml:"name"`
-	ChallengeVersion   string `toml:"challenge_version"`
-	AuthVersion        string `toml:"auth_version"`
-	AdapterNum         string `toml:"adapter_num"`
-	BindLocalPort      bool   `toml:"bind_local_port"`
-	LocalPort          int    `toml:"local_port"`
-	KeepAliveVersion   string `toml:"keepalive_version"`
-	ControlCheckStatus string `toml:"control_check_status"`
-	IPDog              string `toml:"ip_dog"`
+	Name                    string `toml:"name"`
+	ChallengeVersion        string `toml:"challenge_version"`
+	AuthVersion             string `toml:"auth_version"`
+	AdapterNum              string `toml:"adapter_num"`
+	ControlCheck            string `toml:"control_check"`
+	IPDog                   string `toml:"ip_dog"`
+	InitialKeepAliveVersion string `toml:"initial_keepalive_version"`
+	BindLocalPort           bool   `toml:"bind_local_port"`
+	LocalPort               int    `toml:"local_port"`
 }
 
 type Config struct {
@@ -79,15 +79,15 @@ func Default() Config {
 			Jitter:       0.2,
 		},
 		Profile: ProfileConfig{
-			Name:               "jlu-current-unverified",
-			ChallengeVersion:   "0x6a",
-			AuthVersion:        "0x6a00",
-			AdapterNum:         "0x05",
-			BindLocalPort:      true,
-			LocalPort:          DefaultPort,
-			KeepAliveVersion:   "0xdc02",
-			ControlCheckStatus: "0x20",
-			IPDog:              "0x01",
+			Name:                    "jlu-current-unverified",
+			ChallengeVersion:        "0x6a",
+			AuthVersion:             "0x6a00",
+			AdapterNum:              "0x05",
+			ControlCheck:            "0x20",
+			IPDog:                   "0x01",
+			InitialKeepAliveVersion: "0xdc02",
+			BindLocalPort:           true,
+			LocalPort:               DefaultPort,
 		},
 	}
 }

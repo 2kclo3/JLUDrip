@@ -93,11 +93,11 @@ func (p ProfileConfig) validate() error {
 	if !p.BindLocalPort && (p.LocalPort < 0 || p.LocalPort > 65535) {
 		return fmt.Errorf("local_port must be zero or in range 1..65535")
 	}
-	if _, err := parseHexBytes(p.KeepAliveVersion, 2); err != nil {
-		return fmt.Errorf("keepalive_version: %w", err)
+	if _, err := parseHexBytes(p.InitialKeepAliveVersion, 2); err != nil {
+		return fmt.Errorf("initial_keepalive_version: %w", err)
 	}
-	if _, err := parseHexByte(p.ControlCheckStatus); err != nil {
-		return fmt.Errorf("control_check_status: %w", err)
+	if _, err := parseHexByte(p.ControlCheck); err != nil {
+		return fmt.Errorf("control_check: %w", err)
 	}
 	if _, err := parseHexByte(p.IPDog); err != nil {
 		return fmt.Errorf("ip_dog: %w", err)
@@ -121,16 +121,16 @@ func (p ProfileConfig) AuthVersionBytes() ([2]byte, error) {
 	return [2]byte(data), nil
 }
 
-func (p ProfileConfig) KeepAliveVersionBytes() ([2]byte, error) {
-	data, err := parseHexBytes(p.KeepAliveVersion, 2)
+func (p ProfileConfig) InitialKeepAliveVersionBytes() ([2]byte, error) {
+	data, err := parseHexBytes(p.InitialKeepAliveVersion, 2)
 	if err != nil {
 		return [2]byte{}, err
 	}
 	return [2]byte(data), nil
 }
 
-func (p ProfileConfig) ControlCheckStatusByte() (byte, error) {
-	return parseHexByte(p.ControlCheckStatus)
+func (p ProfileConfig) ControlCheckByte() (byte, error) {
+	return parseHexByte(p.ControlCheck)
 }
 
 func (p ProfileConfig) IPDogByte() (byte, error) {

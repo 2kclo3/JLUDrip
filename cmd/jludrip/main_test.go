@@ -16,3 +16,14 @@ func TestProbeRefusesRealNetworkWithoutConfirmationBeforeNetworkInspection(t *te
 		t.Fatalf("unexpected output: %s", stdout.String())
 	}
 }
+
+func TestCheckConfigAcceptsPublishedExample(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	err := run([]string{"check-config", "--config", "../../configs/config.example.toml"}, &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("run(check-config): %v", err)
+	}
+	if !strings.Contains(stdout.String(), "configuration valid") {
+		t.Fatalf("unexpected output: %s", stdout.String())
+	}
+}

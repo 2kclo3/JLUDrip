@@ -33,6 +33,16 @@ jludrip probe --config ./config.toml --confirm-real-network --stage full --max-r
 
 Keep passwords only in a configuration file with mode `0600`. Do not place them in command arguments, logs, environment variables, or systemd units. See [`configs/config.example.toml`](configs/config.example.toml).
 
+## Configuration Fields
+
+The strict TOML decoder accepts exactly these keys:
+
+- Top level: `server`, `port`, `username`, `password`, `interface`, `bind_ip`, `mac`, `hostname`, `os_info`, `heartbeat_interval`.
+- `[reconnect]`: `initial_delay`, `max_delay`, `multiplier`, `jitter`.
+- `[profile]`: `name`, `challenge_version`, `auth_version`, `adapter_num`, `control_check`, `ip_dog`, `initial_keepalive_version`, `bind_local_port`, `local_port`.
+
+TOML basic strings (`"value"`) and literal strings (`'value'`) are both supported. Unknown keys are rejected with their full dotted name and source position. Decoder errors include the file, line, and column but never echo source lines, usernames, or passwords.
+
 ## Development
 
 All automated network tests use an artificial UDP server bound to `127.0.0.1` and synthetic data.

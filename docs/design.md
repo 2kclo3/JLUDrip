@@ -41,13 +41,20 @@ JLUDrip/
 | `port` | 可默认 | 否 | 默认 `61440`，范围 `1..65535` |
 | `username` | 必须 | 否 | 禁止写入日志 |
 | `password` | 必须 | 否 | 禁止写入日志；配置文件权限必须严格 |
-| `interface` | 条件必需 | 可以 | 单一明确默认路由时可检测；多网卡服务器建议显式配置 |
+| `interface` | 必须 | 否 | 必须显式配置，禁止随机或按枚举顺序选择网卡 |
 | `bind_ip` | 可选 | 可以 | 默认从 `interface` 的活动 IPv4 获取；显式值必须属于该接口 |
 | `mac` | 条件必需 | 可以 | 默认读取 `interface` 硬件地址；若账号绑定记录不同则由用户显式配置，绝不猜测或轮换 |
-| `hostname` | 可选 | 可以 | 默认 `os.Hostname()`；按协议字节上限校验并截断前先报错 |
-| `os_info` | 可选 | 部分 | 使用经过实测的兼容 profile；不把任意本机信息塞入固定协议区 |
+| `hostname` | 可选 | 否 | 按协议字节上限校验，超长时报错而非截断 |
+| `os_info` | 可选 | 否 | 不把任意本机信息塞入固定协议区 |
 | `heartbeat_interval` | 可默认 | 否 | 默认 `20s`；设置合理下限，避免压测服务器 |
-| `reconnect_backoff` | 可默认 | 否 | 建议含 initial/max/multiplier/jitter，默认 `1s/60s/2/20%` |
+| `reconnect.initial_delay` | 可默认 | 否 | 默认 `1s`，不得小于 `100ms` |
+| `reconnect.max_delay` | 可默认 | 否 | 默认 `60s`，不得小于 initial delay |
+| `reconnect.multiplier` | 可默认 | 否 | 默认 `2.0` |
+| `reconnect.jitter` | 可默认 | 否 | 默认 `0.2` |
+
+`[profile]` 当前支持且只支持：`name`、`challenge_version`、`auth_version`、`adapter_num`、`control_check`、`ip_dog`、`initial_keepalive_version`、`bind_local_port`、`local_port`。这些字段都有默认值但仍保持 unverified。配置解析采用严格模式，任何其他字段都会以完整 dotted name、文件、行号和列号报错。
+
+TOML 双引号 basic string 与单引号 literal string 均受支持。解析错误不得回显源文件行内容，以免把 username 或 password 带入终端和日志。
 
 自动检测失败必须明确报错，不能退回随机接口、随机 MAC 或 `0.0.0.0` 后继续认证。`bind_ip` 和协议中的 client IP 是不同概念：前者选择本地 socket，后者优先采用 challenge 响应。
 
