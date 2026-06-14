@@ -74,6 +74,45 @@ func TestDefaultSSIDPollDelayIsFiveSeconds(t *testing.T) {
 	}
 }
 
+func TestSubcommandHelpReturnsSuccess(t *testing.T) {
+	for _, args := range [][]string{
+		{"setup", "--help"},
+		{"setup", "-h"},
+		{"run", "--help"},
+		{"run", "-h"},
+		{"probe", "--help"},
+		{"check-config", "--help"},
+		{"inspect-net", "--help"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := runWithContext(context.Background(), args, &stdout, &stderr)
+			if err != nil {
+				t.Fatalf("help returned error: %v", err)
+			}
+			output := stdout.String() + stderr.String()
+			if !strings.Contains(output, "Usage of") {
+				t.Fatalf("help output missing usage: stdout=%q stderr=%q", stdout.String(), stderr.String())
+			}
+			if strings.Contains(strings.ToLower(output), "error:") || strings.Contains(output, "flag: help requested") {
+				t.Fatalf("help output looked like an error: %s", output)
+			}
+		})
+	}
+}
+
+func TestInvalidSubcommandFlagStillReturnsError(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	err := runWithContext(context.Background(), []string{"run", "--definitely-invalid"}, &stdout, &stderr)
+	if err == nil {
+		t.Fatal("invalid flag succeeded")
+	}
+	output := stdout.String() + stderr.String() + err.Error()
+	if !strings.Contains(output, "flag provided but not defined") {
+		t.Fatalf("invalid flag output did not include flag error: %s", output)
+	}
+}
+
 func TestProbeRefusesRealNetworkWithoutConfirmationBeforeNetworkInspection(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := run([]string{"probe", "--config", "../../testdata/configs/valid.toml"}, &stdout, &stderr)

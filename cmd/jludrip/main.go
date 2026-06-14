@@ -170,6 +170,9 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	logHeartbeats := set.Bool("log-heartbeats", false, "write redacted heartbeat summary logs")
 	heartbeatLogEvery := set.Int("heartbeat-log-every", 100, "successful heartbeat summary interval when --log-heartbeats is set")
 	if err := set.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if set.NArg() != 0 {
@@ -552,6 +555,9 @@ func runProbeWithContext(parent context.Context, args []string, stdout, stderr i
 	jsonOutput := set.Bool("json", false, "write a redacted JSON result")
 	skipSSIDCheck := set.Bool("skip-ssid-check", false, "development only: skip target SSID gating")
 	if err := set.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if set.NArg() != 0 {
@@ -669,6 +675,9 @@ func resolveConfiguredIPv4(ctx context.Context, server string) (net.IP, error) {
 func checkConfig(args []string, stdout, stderr io.Writer) error {
 	path, err := parseConfigPath("check-config", args, stderr)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	cfg, err := config.Load(path)
@@ -689,6 +698,9 @@ func checkConfig(args []string, stdout, stderr io.Writer) error {
 func inspectNet(args []string, stdout, stderr io.Writer) error {
 	path, err := parseConfigPath("inspect-net", args, stderr)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	cfg, err := config.Load(path)

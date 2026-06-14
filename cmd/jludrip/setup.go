@@ -93,6 +93,9 @@ func runSetup(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	set.BoolVar(&options.UpdateCredentials, "update-credentials", false, "update only username and password in an existing config")
 	set.BoolVar(&options.ReloadService, "reload-service", false, "reload the running systemd service after updating credentials")
 	if err := set.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if set.NArg() != 0 {
