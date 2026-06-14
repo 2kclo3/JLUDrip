@@ -142,3 +142,20 @@
 - 自动测试覆盖成功、连续轮次、失败重试、阈值重认证、JSON 字段和敏感字段缺失。
 
 下一项工作是在已验证目标机上短时开启 `--log-heartbeats`，确认 journald 中可以观察到心跳持续成功，同时检查日志量和脱敏表现。
+
+## 阶段 9：开箱即用 Setup
+
+状态：**已完成实现，待目标机实测**。
+
+本阶段把开发者手写 TOML 的流程前移为交互式配置：
+
+- 新增 `jludrip setup`，默认写 `/etc/jludrip/config.toml`，现有完整配置继续兼容。
+- setup 只要求用户输入 JLU username/password，其余字段由默认 validated profile 和 NetworkManager/interface 检测生成。
+- 密码使用终端无回显输入，不支持命令行参数或环境变量；输出和错误不回显密码。
+- 自动检测当前连接到 `JLU.PC` 的 Wi-Fi interface；多个候选时提示选择，不输出非目标 SSID 名称。
+- 已有配置默认不覆盖，`--force` 才跳过覆盖确认。
+- 当前不在目标 SSID 时默认不发 probe 包；`--no-probe` 只写配置并做静态/本机网络检查。
+- systemd 启用默认询问，`--enable-service` 可显式启用；unit 不包含凭据。
+- 安装脚本新增 `--interactive`，可安装后进入 setup。
+
+下一项工作是在 Pop!_OS 目标机上从干净安装路径验证：安装二进制、连接 JLU.PC、运行 `sudo jludrip setup`、确认 probe/run once、再选择是否启用 systemd。

@@ -36,6 +36,8 @@ JLUDrip/
 
 建议使用单一、只读配置文件，例如 `/etc/jludrip/config.toml`。启动时完整校验，运行中不隐式扫描其他目录。
 
+普通用户入口是 `jludrip setup`。setup 使用当前 validated profile 写出完整 TOML 配置，用户只需要输入 JLU username 和 password；server、port、target SSID、interface、bind_ip、mac、heartbeat、reconnect 和 profile 常量由程序检测或默认生成。现有完整配置文件继续兼容，适合高级用户审查和手动调整。
+
 | 字段 | 必需性 | 自动检测 | 设计建议 |
 | --- | --- | --- | --- |
 | `server` | 必须 | 不自动发现 | 可写域名或 IPv4；只连接此值解析出的地址 |
@@ -156,3 +158,11 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 Linux/Pop!_OS 下通过 NetworkManager 系统 D-Bus 查询指定 interface 的当前 Wi-Fi SSID。实现不调用 `nmcli`、`iwgetid`、`iw` 或 shell，也不需要 root。若 D-Bus 或 NetworkManager 不可用，真实 `run` 默认保守等待并记录 `ssid_unknown`，不会发送认证包；自动测试通过 mock checker 覆盖匹配、非匹配和未知状态。
 
 允许日志输出目标 SSID `JLU.PC`，因为它是公开校园网名称。非目标 SSID 只显示为 `<not-target>` 或错误类别，不记录真实名称。`inspect-net` 使用 `ssid_match=true|false|unknown` 和 `current_ssid_redacted=<target>|<not-target>|<unknown>` 表达状态。
+
+## Setup 模式
+
+`jludrip setup` 是交互式一次性配置工具。它通过 NetworkManager D-Bus 列出 Wi-Fi interface，优先选择当前连接到 `target_ssid` 的接口；若只有一个 Wi-Fi 接口则使用它，若多个候选则让用户按编号选择。非目标 SSID 的真实名称不会显示。
+
+setup 写完整 `/etc/jludrip/config.toml`，权限 `0600`。若已有配置，默认不覆盖，除非用户确认或传入 `--force`。密码使用终端无回显读取；不支持命令行参数或环境变量传密码。
+
+setup 可在用户确认后运行受控 `probe full --heartbeat-rounds 3` 与 `run --once`。当前不在 `JLU.PC` 时，默认拒绝发 probe 包；`--no-probe` 可只写配置和做静态/本机网络检查。systemd 启用默认询问，`--enable-service` 才自动执行固定的 user/unit/systemctl 操作。

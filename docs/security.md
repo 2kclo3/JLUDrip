@@ -25,6 +25,7 @@ JLUDrip 只完成用户本人账号的正常校园网认证。项目不得加入
 ## 凭据处理
 
 - 密码永不输出到日志、错误、指标、panic 信息或命令行参数。
+- `setup` 只通过交互式 stdin 读取密码；在终端上使用无回显输入，不支持通过命令行参数或环境变量传密码。
 - 用户名默认也按敏感信息处理；需要诊断时只说明“已配置/未配置”，不输出值。
 - 配置对象的字符串化和调试输出必须显式遮盖敏感字段。
 - 不将密码放入环境变量或 systemd unit 文本。首版使用受限配置文件；后续可评估 systemd credentials。
@@ -112,5 +113,7 @@ UMask=0077
 当设备临时连接其他 Wi-Fi、热点或无法读取 SSID 时，`run` 进入 `waiting_for_target_ssid`，不发送 DrCOM 包，也不记录当前非目标 SSID 名称。切回 `JLU.PC` 后由下一轮低频轮询恢复认证。在线后离开目标 SSID 会停止心跳并清理会话材料，最多执行有界 best-effort logout。
 
 安装脚本是管理员显式执行的部署工具，不属于客户端运行时。它不写入凭据、不覆盖已有配置、不执行 probe，且默认不启动认证。dispatcher 只读取不含凭据的 `/etc/jludrip/interface`，sleep hook 不读取任何配置；两者只调用固定的 `systemctl` 操作。
+
+`setup` 是管理员显式执行的一次性配置工具。它写入受限配置文件，不读取用户 home、SSH key、浏览器数据或 shell history。systemd 启用步骤只执行固定命令，不把 username/password 放入 unit、Environment 或命令行。已有配置默认不覆盖。
 
 当前 profile 的 `validated on current environment` 状态仅来自用户提供的脱敏现场结论。它不表示可以绕过认证、账号策略、IP/MAC 绑定或设备限制。修改已验证常量后状态自动回到 unverified。

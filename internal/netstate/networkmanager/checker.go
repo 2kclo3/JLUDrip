@@ -13,6 +13,7 @@ const (
 	deviceIface      = "org.freedesktop.NetworkManager.Device"
 	wirelessIface    = "org.freedesktop.NetworkManager.Device.Wireless"
 	accessPointIFace = "org.freedesktop.NetworkManager.AccessPoint"
+	deviceTypeWiFi   = uint32(2)
 )
 
 type Checker struct{}
@@ -22,17 +23,11 @@ func New() Checker {
 }
 
 func (Checker) CurrentSSID(ctx context.Context, iface string) (string, bool, error) {
-	conn, err := dbus.SystemBusPrivate(dbus.WithContext(ctx))
+	conn, err := systemBus(ctx)
 	if err != nil {
 		return "", false, err
 	}
 	defer conn.Close()
-	if err := conn.Auth(nil); err != nil {
-		return "", false, err
-	}
-	if err := conn.Hello(); err != nil {
-		return "", false, err
-	}
 
 	manager := conn.Object(nmName, nmPath)
 	var devicePath dbus.ObjectPath
@@ -72,6 +67,52 @@ func (Checker) CurrentSSID(ctx context.Context, iface string) (string, bool, err
 	}
 }
 
+func (Checker) WiFiInterfaces(ctx context.Context) ([]string, error) {
+	conn, err := systemBus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	manager := conn.Object(nmName, nmPath)
+	var paths []dbus.ObjectPath
+	if call := manager.CallWithContext(ctx, nmName+".GetDevices", 0); call.Err != nil {
+		return nil, call.Err
+	} else if err := call.Store(&paths); err != nil {
+		return nil, err
+	}
+	var interfaces []string
+	for _, path := range paths {
+		device := conn.Object(nmName, path)
+		deviceType, err := uint32Property(device, deviceIface+".DeviceType")
+		if err != nil || deviceType != deviceTypeWiFi {
+			continue
+		}
+		name, err := stringProperty(device, deviceIface+".Interface")
+		if err != nil || name == "" {
+			continue
+		}
+		interfaces = append(interfaces, name)
+	}
+	return interfaces, nil
+}
+
+func systemBus(ctx context.Context) (*dbus.Conn, error) {
+	conn, err := dbus.SystemBusPrivate(dbus.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if err := conn.Auth(nil); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if err := conn.Hello(); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
 func objectPathProperty(obj dbus.BusObject, name string) (dbus.ObjectPath, error) {
 	variant, err := obj.GetProperty(name)
 	if err != nil {
@@ -82,4 +123,28 @@ func objectPathProperty(obj dbus.BusObject, name string) (dbus.ObjectPath, error
 		return "/", fmt.Errorf("unexpected object path property type %T", variant.Value())
 	}
 	return path, nil
+}
+
+func stringProperty(obj dbus.BusObject, name string) (string, error) {
+	variant, err := obj.GetProperty(name)
+	if err != nil {
+		return "", err
+	}
+	value, ok := variant.Value().(string)
+	if !ok {
+		return "", fmt.Errorf("unexpected string property type %T", variant.Value())
+	}
+	return value, nil
+}
+
+func uint32Property(obj dbus.BusObject, name string) (uint32, error) {
+	variant, err := obj.GetProperty(name)
+	if err != nil {
+		return 0, err
+	}
+	value, ok := variant.Value().(uint32)
+	if !ok {
+		return 0, fmt.Errorf("unexpected uint32 property type %T", variant.Value())
+	}
+	return value, nil
 }

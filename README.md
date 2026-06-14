@@ -4,15 +4,48 @@ JLUDrip is a minimal Go implementation of the JLU.PC / DrCOM D UDP authenticatio
 
 The default profile is **validated on current environment** using redacted, user-authorized Pop!_OS/JLU.PC probe results. This status is scoped to that device, account, network, and server version; it is not a permanent compatibility guarantee.
 
+## Quick Start
+
+1. Download `jludrip-linux-amd64`.
+2. Install it:
+
+```bash
+sudo install -m 0755 jludrip-linux-amd64 /usr/local/bin/jludrip
+```
+
+3. Connect to `JLU.PC`.
+4. Run setup:
+
+```bash
+sudo jludrip setup
+```
+
+5. Enter your JLU username and password when prompted.
+6. If setup validation succeeds, optionally enable the systemd service.
+
+`setup` auto-detects the Wi-Fi interface, writes `/etc/jludrip/config.toml` with mode `0600`, runs config/network checks, and can run controlled `probe full --heartbeat-rounds 3` plus `run --once` after explicit confirmation. It does not print the password or non-target Wi-Fi names.
+
 ## Commands
 
 ```text
 jludrip --version
+jludrip setup [--config <path>] [--no-probe] [--no-service] [--enable-service]
 jludrip check-config --config <path>
 jludrip inspect-net --config <path>
 jludrip probe --config <path> --confirm-real-network [options]
 jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log] [--log-heartbeats]
 ```
+
+`setup` is the recommended path for ordinary users. Useful options:
+
+```bash
+sudo jludrip setup --no-probe
+sudo jludrip setup --interface wlp0s20f3
+sudo jludrip setup --target-ssid JLU.PC
+sudo jludrip setup --force
+```
+
+Existing configs are not overwritten unless the user confirms, or `--force` is supplied.
 
 `probe` is a bounded, one-shot field-validation tool. For a non-localhost server it refuses to run unless `--confirm-real-network` is present. It also checks `target_ssid` by default and refuses to send packets unless the configured interface is currently connected to that SSID. It only contacts the configured `server:port`, uses one configured profile, never scans or rotates MAC/IP values, and never starts a long-running heartbeat loop.
 
@@ -63,7 +96,7 @@ They record only redacted operational status, for example `heartbeat ok round=3 
 
 Keep passwords only in a configuration file with mode `0600`. Do not place them in command arguments, logs, environment variables, or systemd units. See [`configs/config.example.toml`](configs/config.example.toml).
 
-## Configuration Fields
+## Advanced Configuration
 
 The strict TOML decoder accepts exactly these keys:
 
@@ -75,12 +108,24 @@ The strict TOML decoder accepts exactly these keys:
 
 ## Pop!_OS Installation
 
-Only install the long-running service after a successful controlled `probe --stage full`:
+The shortest path is:
+
+```bash
+sudo install -m 0755 jludrip-linux-amd64 /usr/local/bin/jludrip
+sudo jludrip setup
+```
+
+The repository installer can also install the binary and unit:
 
 ```bash
 sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64
-sudo install -o jludrip -g jludrip -m 0600 ./config.toml /etc/jludrip/config.toml
-sudo systemctl enable --now jludrip.service
+sudo jludrip setup
+```
+
+Or run setup from the installer:
+
+```bash
+sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64 --interactive
 ```
 
 Optional recovery hooks are installed only when explicitly requested:

@@ -66,6 +66,8 @@ func runWithContext(ctx context.Context, args []string, stdout, stderr io.Writer
 		return runProbe(args[1:], stdout, stderr)
 	case "run":
 		return runClient(ctx, args[1:], stdout, stderr)
+	case "setup":
+		return runSetup(ctx, args[1:], os.Stdin, stdout, stderr)
 	default:
 		printUsage(stderr)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -344,6 +346,10 @@ func buildSessionClient(ctx context.Context, cfg config.Config, profile drcomd.P
 }
 
 func runProbe(args []string, stdout, stderr io.Writer) error {
+	return runProbeWithContext(context.Background(), args, stdout, stderr)
+}
+
+func runProbeWithContext(parent context.Context, args []string, stdout, stderr io.Writer) error {
 	set := flag.NewFlagSet("probe", flag.ContinueOnError)
 	set.SetOutput(stderr)
 	path := set.String("config", "", "path to TOML configuration file")
@@ -389,7 +395,7 @@ func runProbe(args []string, stdout, stderr io.Writer) error {
 		return errors.New("--confirm-real-network is required; probe sends a small number of UDP authentication packets to the configured server")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), options.TotalTimeout)
+	ctx, cancel := context.WithTimeout(parent, options.TotalTimeout)
 	defer cancel()
 	info, err := netinfo.Inspect(cfg.Interface)
 	if err != nil {
@@ -566,6 +572,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  jludrip --version")
 	fmt.Fprintln(w, "  jludrip check-config --config <path>")
 	fmt.Fprintln(w, "  jludrip inspect-net --config <path>")
+	fmt.Fprintln(w, "  jludrip setup [--config <path>] [--no-probe] [--no-service] [--enable-service] [--interface <name>]")
 	fmt.Fprintln(w, "  jludrip probe --config <path> --confirm-real-network [--stage challenge|login|heartbeat|logout|full] [--skip-ssid-check]")
 	fmt.Fprintln(w, "  jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log] [--log-heartbeats]")
 }

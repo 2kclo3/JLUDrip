@@ -64,6 +64,23 @@ func TestInstallerDoesNotOverwriteOrStartByDefault(t *testing.T) {
 	}
 }
 
+func TestInstallerSupportsInteractiveSetup(t *testing.T) {
+	data, err := os.ReadFile("../scripts/install-popos.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(data)
+	for _, required := range []string{
+		"--interactive",
+		"interactive_setup=true",
+		"/usr/local/bin/jludrip setup",
+	} {
+		if !strings.Contains(script, required) {
+			t.Fatalf("installer missing %q", required)
+		}
+	}
+}
+
 func TestHooksDoNotReadConfigurationOrEnvironment(t *testing.T) {
 	for _, name := range []string{"NetworkManager/90-jludrip", "system-sleep/jludrip"} {
 		data, err := os.ReadFile(name)

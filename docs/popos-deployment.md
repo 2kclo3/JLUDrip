@@ -51,17 +51,29 @@ ldd /usr/local/bin/jludrip
 
 ## 安装步骤
 
+推荐普通用户路径：
+
+```bash
+sudo install -m 0755 jludrip-linux-amd64 /usr/local/bin/jludrip
+sudo jludrip setup
+```
+
+`setup` 会自动检测 JLU.PC Wi-Fi interface，询问 JLU username/password，写入 `/etc/jludrip/config.toml`，设置 `0600` 权限，并在用户确认后执行受控 probe 与 `run --once`。当前不在 JLU.PC 时不会发认证包；可用 `--no-probe` 只写配置。
+
 安装器必须以 root 运行，但客户端进程不使用 root。默认安装不会创建配置、执行 probe 或启动认证：
 
 ```bash
 sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64
-sudo install -o jludrip -g jludrip -m 0600 ./config.toml /etc/jludrip/config.toml
-sudo /usr/local/bin/jludrip check-config --config /etc/jludrip/config.toml
-sudo -u jludrip /usr/local/bin/jludrip run --config /etc/jludrip/config.toml --once
-sudo systemctl enable --now jludrip.service
+sudo jludrip setup
 ```
 
-已有 `/etc/jludrip/config.toml` 不会被覆盖。安装器只会把已有配置调整为 `jludrip:jludrip`、模式 `0600`。也可在配置准备完成后显式使用 `--start`。
+也可以让安装器进入交互 setup：
+
+```bash
+sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64 --interactive
+```
+
+已有 `/etc/jludrip/config.toml` 不会被覆盖。安装器只会把已有配置调整为 `jludrip:jludrip`、模式 `0600`。也可在配置准备完成后显式使用 `--start`，或在 setup 最后确认启用 systemd。
 
 长期部署配置应包含：
 

@@ -7,10 +7,11 @@ repo_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
 binary="$repo_dir/dist/jludrip-linux-amd64"
 with_hooks=false
 start_service=false
+interactive_setup=false
 target_interface=
 
 usage() {
-    echo "usage: $0 [--binary PATH] [--with-hooks --interface NAME] [--start]" >&2
+    echo "usage: $0 [--binary PATH] [--with-hooks --interface NAME] [--interactive] [--start]" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -31,6 +32,10 @@ while [ "$#" -gt 0 ]; do
             ;;
         --start)
             start_service=true
+            shift
+            ;;
+        --interactive)
+            interactive_setup=true
             shift
             ;;
         *)
@@ -69,6 +74,9 @@ if [ "$with_hooks" = true ]; then
 fi
 
 systemctl daemon-reload
+if [ "$interactive_setup" = true ]; then
+    /usr/local/bin/jludrip setup
+fi
 if [ "$start_service" = true ]; then
     [ -r /etc/jludrip/config.toml ] || { echo "refusing to start without /etc/jludrip/config.toml" >&2; exit 1; }
     systemctl enable --now jludrip.service
