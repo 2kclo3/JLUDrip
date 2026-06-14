@@ -109,3 +109,21 @@
 完成标准：所有恢复场景自动回到 Online，策略错误不会产生高频请求。
 
 下一项工作是在当前已验证环境中完成 `run --once`、systemd 启停、Wi-Fi 断开恢复、DHCP 变化、挂起恢复和至少 24 小时稳定性观察。当前环境验证不应被描述为永久通用兼容性。
+
+## 阶段 7：Target SSID Gating
+
+状态：**已完成实现，待目标机长期观察**。
+
+本阶段修复长期运行前的网络环境保护问题：当目标机临时连接家庭 Wi-Fi、热点或其他非目标网络时，JLUDrip 不应只因为接口 up 且有 IPv4 就继续尝试访问认证服务器。
+
+已完成内容：
+
+- 新增顶层 `target_ssid`，默认 `JLU.PC`，并在配置校验中限制长度和控制字符。
+- 新增可 mock 的 SSID checker，并在 Linux/Pop!_OS 下通过 NetworkManager 系统 D-Bus 查询指定接口 SSID；不调用外部命令或 shell。
+- `run` 在 Challenge/Login 前检查接口 up、IPv4 和目标 SSID；非目标或未知时进入 `waiting_for_target_ssid`，不解析认证服务器、不创建认证 UDP socket、不发送 DrCOM 包。
+- 在线后若 SSID 离开目标值，停止心跳、取消当前 session、清理材料，并进入目标 SSID 等待。
+- `probe` 默认遵守同样 gating；`--skip-ssid-check` 仅作为 fake server/开发测试选项。
+- `inspect-net` 输出 `ssid_match` 与 `current_ssid_redacted`，不输出非目标 SSID 名称。
+- NetworkManager dispatcher 仍只做服务重启触发，不能替代 run 内部 SSID 自检。
+
+下一项工作是在目标机上验证：JLU.PC 下正常认证；切到其他 Wi-Fi 后无认证请求且日志不泄露 SSID；切回 JLU.PC 后自动恢复。

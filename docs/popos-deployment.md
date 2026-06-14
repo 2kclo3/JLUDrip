@@ -63,6 +63,15 @@ sudo systemctl enable --now jludrip.service
 
 已有 `/etc/jludrip/config.toml` 不会被覆盖。安装器只会把已有配置调整为 `jludrip:jludrip`、模式 `0600`。也可在配置准备完成后显式使用 `--start`。
 
+长期部署配置应包含：
+
+```toml
+interface = "YOUR_WIFI_INTERFACE"
+target_ssid = "JLU.PC"
+```
+
+当目标机连接家庭 Wi-Fi、手机热点或其他非目标网络时，服务会停留在等待目标 SSID 状态，不发送 DrCOM 认证包，也不会把非目标 SSID 名称写入日志。
+
 卸载会保留 `/etc/jludrip`：
 
 ```bash
@@ -129,6 +138,8 @@ hook 使用 `/etc/jludrip/interface` 中不含凭据的单行接口名，并且�
 
 - 检查接口名是否与部署配置一致。
 - 不读取配置密码，不向日志输出环境变量。
+- 不承担唯一 SSID 判断责任；`run` 模式内部仍会通过 NetworkManager D-Bus 自检目标 SSID。
+- 即使 hook 能从 NetworkManager 获得 SSID，也不得输出非目标 SSID 名称。
 - 不调用客户端自身的 shell 子命令。
 - 快速返回，不等待认证完成。
 
@@ -151,6 +162,9 @@ hook 同样不接触凭据。若验证发现 NetworkManager 已稳定产生恢�
 | 进程崩溃 | systemd `Restart=always` |
 | Wi-Fi 短暂丢包 | 程序心跳失败阈值 + 内部重连 |
 | Wi-Fi 断开再连接 | dispatcher 重启服务，重新绑定和登录 |
+| 切换到其他 Wi-Fi | 程序进入 `waiting_for_target_ssid`，不发送认证包 |
+| 切回 JLU.PC | 下一轮 SSID 轮询后自动认证 |
+| NetworkManager/D-Bus 暂不可用 | 保守等待，不发认证包 |
 | DHCP 地址变化 | `dhcp4-change` 触发重启，旧会话作废 |
 | 系统挂起恢复 | sleep hook `post` 重启服务 |
 | 认证服务器暂时不可达 | 内部指数退避，不退出或紧密轮询 |
@@ -170,8 +184,10 @@ systemctl show jludrip.service -p NRestarts
 
 ## 目标机验证顺序
 
-在 x86_64 Pop!_OS 目标机上先使用权限为 `0600` 的配置文件运行 `check-config` 和 `inspect-net`。确认接口、遮盖后的绑定地址和 MAC 选择符合预期后，显式执行 `probe --stage challenge --confirm-real-network`。只有 challenge 的脱敏结构与当前环境一致时，才手动继续 `stage=login`，最后执行 `stage=full`。
+在 x86_64 Pop!_OS 目标机上先使用权限为 `0600` 的配置文件运行 `check-config` 和 `inspect-net`。确认接口、`target_ssid=JLU.PC`、`ssid_match=true`、遮盖后的绑定地址和 MAC 选择符合预期后，显式执行 `probe --stage challenge --confirm-real-network`。只有 challenge 的脱敏结构与当前环境一致时，才手动继续 `stage=login`，最后执行 `stage=full`。
 
 full probe 成功后先运行 `run --once`，确认一轮心跳与 logout，再启用 systemd。probe 不应由 systemd 自动反复启动，也不应加入 dispatcher 或 sleep hook。失败时检查配置和单一 profile，不自动枚举替代常量。
+
+`probe --skip-ssid-check` 仅用于 localhost fake server 或开发诊断，不应作为真实 JLU.PC 部署步骤。若真实环境下 `ssid_match=false` 或 `unknown`，应先修复 NetworkManager/接口配置，而不是跳过保护。
 
 当前 profile 仅为 **validated on current environment**：用户本人当前目标机、账号、JLU.PC 环境和当时服务端版本。部署文档不保存原始报文或任何敏感材料。

@@ -9,6 +9,8 @@ IFS= read -r target_interface < "$interface_file"
 [ -n "$target_interface" ] || exit 0
 [ "${1-}" = "$target_interface" ] || exit 0
 
+# This hook is only a recovery trigger. The jludrip process performs its own
+# target SSID gating and must not rely on dispatcher output for safety.
 case "${2-}" in
     up|dhcp4-change|connectivity-change)
         systemctl try-restart jludrip.service >/dev/null

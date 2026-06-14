@@ -28,6 +28,9 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.Interface) == "" {
 		return fmt.Errorf("config interface must be explicitly set")
 	}
+	if err := validateTargetSSID(c.TargetSSID); err != nil {
+		return err
+	}
 	if !strings.EqualFold(c.BindIP, "auto") {
 		ip := net.ParseIP(strings.TrimSpace(c.BindIP))
 		if ip == nil || ip.To4() == nil {
@@ -51,6 +54,21 @@ func (c Config) Validate() error {
 	}
 	if err := c.Profile.validate(); err != nil {
 		return fmt.Errorf("profile configuration: %w", err)
+	}
+	return nil
+}
+
+func validateTargetSSID(value string) error {
+	if value == "" {
+		return fmt.Errorf("config target_ssid must not be empty")
+	}
+	if len([]byte(value)) > 32 {
+		return fmt.Errorf("config target_ssid must be 1..32 bytes")
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] < 0x20 || value[i] == 0x7f {
+			return fmt.Errorf("config target_ssid must not contain control characters")
+		}
 	}
 	return nil
 }

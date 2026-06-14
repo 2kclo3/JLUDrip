@@ -14,7 +14,7 @@ jludrip probe --config <path> --confirm-real-network [options]
 jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log]
 ```
 
-`probe` is a bounded, one-shot field-validation tool. For a non-localhost server it refuses to run unless `--confirm-real-network` is present. It only contacts the configured `server:port`, uses one configured profile, never scans or rotates MAC/IP values, and never starts a long-running heartbeat loop.
+`probe` is a bounded, one-shot field-validation tool. For a non-localhost server it refuses to run unless `--confirm-real-network` is present. It also checks `target_ssid` by default and refuses to send packets unless the configured interface is currently connected to that SSID. It only contacts the configured `server:port`, uses one configured profile, never scans or rotates MAC/IP values, and never starts a long-running heartbeat loop.
 
 Start with challenge only:
 
@@ -50,17 +50,19 @@ jludrip run --config /etc/jludrip/config.toml
 
 `run` handles SIGINT/SIGTERM, bounded logout, heartbeat failure reconstruction, and exponential reconnect backoff. It does not daemonize or write a PID file.
 
+`run` also enforces `target_ssid = "JLU.PC"` before every authentication attempt. When the host is connected to another Wi-Fi or the current SSID cannot be confirmed, it enters `waiting_for_target_ssid`, sends no DrCOM authentication packets, and does not log the non-target SSID name. Switching back to JLU.PC causes the next polling cycle to authenticate automatically.
+
 Keep passwords only in a configuration file with mode `0600`. Do not place them in command arguments, logs, environment variables, or systemd units. See [`configs/config.example.toml`](configs/config.example.toml).
 
 ## Configuration Fields
 
 The strict TOML decoder accepts exactly these keys:
 
-- Top level: `server`, `port`, `username`, `password`, `interface`, `bind_ip`, `mac`, `hostname`, `os_info`, `heartbeat_interval`.
+- Top level: `server`, `port`, `username`, `password`, `interface`, `target_ssid`, `bind_ip`, `mac`, `hostname`, `os_info`, `heartbeat_interval`.
 - `[reconnect]`: `initial_delay`, `max_delay`, `multiplier`, `jitter`.
 - `[profile]`: `name`, `challenge_version`, `auth_version`, `adapter_num`, `control_check`, `ip_dog`, `initial_keepalive_version`, `bind_local_port`, `local_port`.
 
-TOML basic strings (`"value"`) and literal strings (`'value'`) are both supported. Unknown keys are rejected with their full dotted name and source position. Decoder errors include the file, line, and column but never echo source lines, usernames, or passwords.
+`target_ssid` defaults to `JLU.PC`, must be 1..32 bytes, and cannot contain control characters. TOML basic strings (`"value"`) and literal strings (`'value'`) are both supported. Unknown keys are rejected with their full dotted name and source position. Decoder errors include the file, line, and column but never echo source lines, usernames, or passwords.
 
 ## Pop!_OS Installation
 
@@ -80,6 +82,8 @@ sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64 \
 ```
 
 The installer never creates credentials, overwrites an existing configuration, runs probe, or starts authentication unless `--start` is explicitly supplied. See [`docs/popos-deployment.md`](docs/popos-deployment.md).
+
+The systemd service can remain enabled on a laptop that sometimes joins other Wi-Fi networks: JLUDrip waits silently outside the target SSID and resumes when JLU.PC is active. Do not use `probe --skip-ssid-check` on real networks except for a deliberately controlled diagnostic.
 
 ## Development
 

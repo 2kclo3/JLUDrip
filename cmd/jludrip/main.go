@@ -11,18 +11,27 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/2kclo3/JLUDrip/internal/config"
 	securelog "github.com/2kclo3/JLUDrip/internal/logging"
 	"github.com/2kclo3/JLUDrip/internal/netinfo"
+	"github.com/2kclo3/JLUDrip/internal/netstate"
+	"github.com/2kclo3/JLUDrip/internal/netstate/networkmanager"
 	"github.com/2kclo3/JLUDrip/internal/probe"
 	"github.com/2kclo3/JLUDrip/internal/protocol/drcomd"
 	"github.com/2kclo3/JLUDrip/internal/retry"
 	"github.com/2kclo3/JLUDrip/internal/session"
 	"github.com/2kclo3/JLUDrip/internal/transport"
 	"github.com/2kclo3/JLUDrip/internal/version"
+)
+
+var (
+	ssidChecker        netstate.SSIDChecker = networkmanager.New()
+	runSSIDPollDelay                        = 3 * time.Second
+	runSSIDLogInterval                      = time.Minute
 )
 
 func main() {
@@ -110,10 +119,22 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		defer cancel()
 	}
 
+	lastSSIDLog := time.Time{}
 	for {
 		client, err := buildSessionClient(ctx, cfg, profile, backoff, logger, *once)
 		if err == nil {
-			runErr := client.Run(ctx)
+			sessionCtx, cancelSession := context.WithCancel(ctx)
+			var ssidLost atomic.Bool
+			stopMonitor := startTargetSSIDMonitor(sessionCtx, cfg.Interface, cfg.TargetSSID, logger, cancelSession, &ssidLost)
+			runErr := client.Run(sessionCtx)
+			cancelSession()
+			stopMonitor()
+			if ssidLost.Load() {
+				if !waitForRunRetry(ctx, runSSIDPollDelay) {
+					return nil
+				}
+				continue
+			}
 			if runErr == nil || *once {
 				return runErr
 			}
@@ -135,6 +156,25 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		if errors.Is(err, errLocalPortUnavailable) {
 			return err
 		}
+		if errors.Is(err, errTargetSSIDMismatch) || errors.Is(err, errTargetSSIDUnknown) {
+			reason := "ssid_mismatch"
+			if errors.Is(err, errTargetSSIDUnknown) {
+				reason = "ssid_unknown"
+			}
+			if lastSSIDLog.IsZero() || time.Since(lastSSIDLog) >= runSSIDLogInterval {
+				logger.Info("waiting for target SSID",
+					"state", session.StateWaitingForTargetSSID,
+					"reason", reason,
+					"target_ssid", displayTargetSSID(cfg.TargetSSID),
+					"interface", cfg.Interface,
+				)
+				lastSSIDLog = time.Now()
+			}
+			if !waitForRunRetry(ctx, runSSIDPollDelay) {
+				return nil
+			}
+			continue
+		}
 		delay := backoff.Next()
 		logger.Info("waiting for configured network", "class", retry.ClassTransient, "delay", delay, "interface", cfg.Interface)
 		if !waitForRunRetry(ctx, delay) {
@@ -154,13 +194,71 @@ func waitForRunRetry(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-var errLocalPortUnavailable = errors.New("configured local UDP port could not be bound; check whether it is occupied")
+func ensureTargetSSID(ctx context.Context, info netinfo.Info, targetSSID string) error {
+	state, err := netstate.Evaluate(ctx, ssidChecker, info, targetSSID)
+	if err != nil {
+		return errTargetSSIDUnknown
+	}
+	if !state.Up || !state.HasIPv4 {
+		return errors.New("configured interface is unavailable")
+	}
+	if !state.SSIDKnown {
+		return errTargetSSIDUnknown
+	}
+	if !state.SSIDMatchesTarget {
+		return errTargetSSIDMismatch
+	}
+	return nil
+}
+
+func startTargetSSIDMonitor(ctx context.Context, iface, targetSSID string, logger session.Logger, cancel context.CancelFunc, lost *atomic.Bool) func() {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(runSSIDPollDelay)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if targetSSIDStillActive(ctx, iface, targetSSID) {
+					continue
+				}
+				lost.Store(true)
+				logger.Info("target SSID no longer active; stopping session",
+					"state", session.StateWaitingForTargetSSID,
+					"target_ssid", displayTargetSSID(targetSSID),
+					"interface", iface,
+				)
+				cancel()
+				return
+			}
+		}
+	}()
+	return func() {
+		select {
+		case <-done:
+		case <-time.After(runSSIDPollDelay + time.Second):
+		}
+	}
+}
+
+func targetSSIDStillActive(ctx context.Context, iface, targetSSID string) bool {
+	if ssidChecker == nil {
+		return false
+	}
+	ssid, ok, err := ssidChecker.CurrentSSID(ctx, iface)
+	return err == nil && ok && ssid == targetSSID
+}
+
+var (
+	errLocalPortUnavailable = errors.New("configured local UDP port could not be bound; check whether it is occupied")
+	errTargetSSIDMismatch   = errors.New("current Wi-Fi SSID does not match target_ssid")
+	errTargetSSIDUnknown    = errors.New("current Wi-Fi SSID could not be confirmed")
+)
 
 func buildSessionClient(ctx context.Context, cfg config.Config, profile drcomd.Profile, backoff *retry.Backoff, logger session.Logger, once bool) (*session.Client, error) {
-	resolvedIP, err := resolveConfiguredIPv4(ctx, cfg.Server)
-	if err != nil {
-		return nil, err
-	}
 	info, err := netinfo.Inspect(cfg.Interface)
 	if err != nil || !info.Up() {
 		return nil, errors.New("configured interface is unavailable")
@@ -172,12 +270,19 @@ func buildSessionClient(ctx context.Context, cfg config.Config, profile drcomd.P
 		}
 		return nil, err
 	}
+	if err := ensureTargetSSID(ctx, info, cfg.TargetSSID); err != nil {
+		return nil, err
+	}
 	mac, err := netinfo.ResolveMAC(info, cfg.MAC)
 	if err != nil {
 		if !strings.EqualFold(cfg.MAC, "auto") {
 			return nil, &session.ConfigError{Field: "configured MAC is not usable"}
 		}
 		return nil, &session.ConfigError{Field: "interface has no usable MAC; configure mac explicitly"}
+	}
+	resolvedIP, err := resolveConfiguredIPv4(ctx, cfg.Server)
+	if err != nil {
+		return nil, err
 	}
 	localPort := 0
 	if cfg.Profile.BindLocalPort {
@@ -240,6 +345,7 @@ func runProbe(args []string, stdout, stderr io.Writer) error {
 	noLogout := set.Bool("no-logout", false, "skip best-effort logout")
 	heartbeatRounds := set.Int("heartbeat-rounds", probe.DefaultHeartbeatRounds, "heartbeat rounds, maximum 3")
 	jsonOutput := set.Bool("json", false, "write a redacted JSON result")
+	skipSSIDCheck := set.Bool("skip-ssid-check", false, "development only: skip target SSID gating")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
@@ -275,13 +381,6 @@ func runProbe(args []string, stdout, stderr io.Writer) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), options.TotalTimeout)
 	defer cancel()
-	resolvedIP, err := resolveConfiguredIPv4(ctx, cfg.Server)
-	if err != nil {
-		return err
-	}
-	if err := probe.ValidateSafety(cfg, options, resolvedIP); err != nil {
-		return err
-	}
 	info, err := netinfo.Inspect(cfg.Interface)
 	if err != nil {
 		return err
@@ -292,6 +391,21 @@ func runProbe(args []string, stdout, stderr io.Writer) error {
 	}
 	mac, err := netinfo.ResolveMAC(info, cfg.MAC)
 	if err != nil {
+		return err
+	}
+	if !*skipSSIDCheck {
+		if err := ensureTargetSSID(ctx, info, cfg.TargetSSID); err != nil {
+			if errors.Is(err, errTargetSSIDMismatch) {
+				return errors.New("current Wi-Fi SSID does not match target_ssid; refusing to send probe packets")
+			}
+			return errors.New("current Wi-Fi SSID could not be confirmed; refusing to send probe packets")
+		}
+	}
+	resolvedIP, err := resolveConfiguredIPv4(ctx, cfg.Server)
+	if err != nil {
+		return err
+	}
+	if err := probe.ValidateSafety(cfg, options, resolvedIP); err != nil {
 		return err
 	}
 	profile, err := probe.ProfileFromConfig(cfg.Profile)
@@ -380,6 +494,7 @@ func inspectNet(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	hasIPv4 := len(info.IPv4) > 0
 	bindIP, err := netinfo.ResolveBindIPv4(info, cfg.BindIP)
 	if err != nil {
 		return err
@@ -388,13 +503,36 @@ func inspectNet(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "interface=%s up=%t bind_ip_redacted=%s mac_redacted=%s\n",
+	ssidMatch, currentSSIDRedacted := inspectSSIDState(context.Background(), info, cfg.TargetSSID)
+	fmt.Fprintf(stdout, "interface=%s up=%t has_ipv4=%t target_ssid=%s ssid_match=%s current_ssid_redacted=%s bind_ip_redacted=%s mac_redacted=%s\n",
 		info.Name,
 		info.Up(),
+		hasIPv4,
+		displayTargetSSID(cfg.TargetSSID),
+		ssidMatch,
+		currentSSIDRedacted,
 		securelog.RedactIP(bindIP.String()),
 		securelog.RedactMAC(mac.String()),
 	)
 	return nil
+}
+
+func displayTargetSSID(value string) string {
+	if value == config.DefaultTargetSSID {
+		return value
+	}
+	return "<configured>"
+}
+
+func inspectSSIDState(ctx context.Context, info netinfo.Info, targetSSID string) (string, string) {
+	state, err := netstate.Evaluate(ctx, ssidChecker, info, targetSSID)
+	if err != nil || !state.SSIDKnown {
+		return "unknown", "<unknown>"
+	}
+	if state.SSIDMatchesTarget {
+		return "true", "<target>"
+	}
+	return "false", "<not-target>"
 }
 
 func parseConfigPath(command string, args []string, stderr io.Writer) (string, error) {
@@ -418,6 +556,6 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  jludrip --version")
 	fmt.Fprintln(w, "  jludrip check-config --config <path>")
 	fmt.Fprintln(w, "  jludrip inspect-net --config <path>")
-	fmt.Fprintln(w, "  jludrip probe --config <path> --confirm-real-network [--stage challenge|login|heartbeat|logout|full]")
+	fmt.Fprintln(w, "  jludrip probe --config <path> --confirm-real-network [--stage challenge|login|heartbeat|logout|full] [--skip-ssid-check]")
 	fmt.Fprintln(w, "  jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log]")
 }

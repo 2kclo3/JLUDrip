@@ -15,6 +15,10 @@ password = "your_password"
 
 interface = "wlp2s0"
 
+# Long-running run mode only sends DrCOM packets while this interface is
+# connected to the target campus Wi-Fi. Non-target SSID names are not logged.
+target_ssid = "JLU.PC"
+
 # bind_ip selects the local UDP socket address. It is not the protocol client
 # IP returned by the Login Challenge response.
 bind_ip = "auto"

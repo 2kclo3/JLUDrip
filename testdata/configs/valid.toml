@@ -5,6 +5,7 @@ username = "synthetic_user"
 password = "synthetic-secret"
 
 interface = "test0"
+target_ssid = "JLU.PC"
 bind_ip = "192.0.2.10"
 mac = "02:00:00:00:00:01"
 

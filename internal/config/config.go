@@ -11,6 +11,7 @@ import (
 const (
 	DefaultPort              = 61440
 	DefaultHeartbeatInterval = 20 * time.Second
+	DefaultTargetSSID        = "JLU.PC"
 )
 
 type Duration time.Duration
@@ -57,6 +58,7 @@ type Config struct {
 	Username          string          `toml:"username"`
 	Password          string          `toml:"password"`
 	Interface         string          `toml:"interface"`
+	TargetSSID        string          `toml:"target_ssid"`
 	BindIP            string          `toml:"bind_ip"`
 	MAC               string          `toml:"mac"`
 	Hostname          string          `toml:"hostname"`
@@ -69,6 +71,7 @@ type Config struct {
 func Default() Config {
 	return Config{
 		Port:              DefaultPort,
+		TargetSSID:        DefaultTargetSSID,
 		BindIP:            "auto",
 		MAC:               "auto",
 		HeartbeatInterval: Duration(DefaultHeartbeatInterval),
@@ -94,12 +97,13 @@ func Default() Config {
 
 func (c Config) String() string {
 	return fmt.Sprintf(
-		"server=%s port=%d username=%s password=%s interface=%s bind_ip=%s mac=%s hostname=%s os_info=%s heartbeat_interval=%s profile=%s",
+		"server=%s port=%d username=%s password=%s interface=%s target_ssid=%s bind_ip=%s mac=%s hostname=%s os_info=%s heartbeat_interval=%s profile=%s",
 		redactServer(c.Server),
 		c.Port,
 		securelog.RedactUsername(c.Username),
 		securelog.RedactSecret(c.Password),
 		c.Interface,
+		redactConfiguredSSID(c.TargetSSID),
 		redactConfiguredIP(c.BindIP),
 		redactConfiguredMAC(c.MAC),
 		redactConfiguredText(c.Hostname),
@@ -107,6 +111,13 @@ func (c Config) String() string {
 		c.HeartbeatInterval,
 		c.Profile.Name,
 	)
+}
+
+func redactConfiguredSSID(value string) string {
+	if value == DefaultTargetSSID {
+		return value
+	}
+	return redactConfiguredText(value)
 }
 
 func redactConfiguredText(value string) string {

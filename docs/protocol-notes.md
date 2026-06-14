@@ -165,6 +165,8 @@ keep38 -> [keep40_extra] -> keep40 type 1 -> keep40 type 3 -> wait 20s
 | 服务端繁忙 | 指数退避，允许较长上限 |
 | 心跳连续失败 | 丢弃会话，重新 Challenge + Login |
 | Wi-Fi 断开、IP 变化 | 等待接口恢复，重新探测并创建 socket |
+| 当前 SSID 不是 `JLU.PC` | 进入目标 SSID 等待，不解析认证服务器、不发送认证包 |
+| 无法获取当前 SSID | 保守等待，不发送认证包；日志只记录 `ssid_unknown` |
 | 密码错误、MAC/IP 不匹配、账号冻结 | 明确记录原因，采用很低频重试或等待外部重启/配置变更 |
 | 进程终止 | 有界 logout，然后退出 |
 
@@ -189,9 +191,11 @@ keep38 -> [keep40_extra] -> keep40 type 1 -> keep40 type 3 -> wait 20s
 
 ## 受控现场验证模式
 
-`jludrip probe` 现可对配置中的唯一 profile 做有界验证。默认只执行 Challenge；`login`、`heartbeat`、`logout` 和 `full` 必须由用户手动选择。`full` 不启动长期心跳，只完成有限步骤并尝试有界 logout。失败时不会自动切换 challenge version、auth version、adapter、源端口模式、MAC、IP 或客户端标识。
+`jludrip probe` 现可对配置中的唯一 profile 做有界验证。默认只执行 Challenge，并默认要求当前接口 SSID 匹配 `target_ssid`。`login`、`heartbeat`、`logout` 和 `full` 必须由用户手动选择。`full` 不启动长期心跳，只完成有限步骤并尝试有界 logout。失败时不会自动切换 challenge version、auth version、adapter、源端口模式、MAC、IP 或客户端标识。
 
 probe 只记录脱敏元数据和结构化结论，例如外层 `packet_type`、keep40 内层 `keepalive_type`、长度、耗时及错误类别，不保留原始数据报。地址字段使用 `server_resolved_redacted` 和 `bind_ip_redacted`，显示的是遮盖后的网段，不是 UDP 实际绑定的 network address；内部 socket 始终使用真实 host IPv4。
+
+`--skip-ssid-check` 只用于 localhost fake server 或明确受控的开发诊断；真实现场验证不应跳过该保护。非目标 SSID 的真实名称不会进入 probe 或 run 输出。
 
 ## Current environment validation
 

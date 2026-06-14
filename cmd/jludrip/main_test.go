@@ -3,16 +3,56 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/2kclo3/JLUDrip/internal/session/sessiontest"
 )
+
+type mockSSIDChecker struct {
+	mu   sync.Mutex
+	ssid string
+	ok   bool
+	err  error
+}
+
+func (m *mockSSIDChecker) CurrentSSID(context.Context, string) (string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ssid, m.ok, m.err
+}
+
+func (m *mockSSIDChecker) set(ssid string, ok bool, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.ssid = ssid
+	m.ok = ok
+	m.err = err
+}
+
+func installMockSSIDChecker(t *testing.T, ssid string, ok bool) *mockSSIDChecker {
+	t.Helper()
+	mock := &mockSSIDChecker{ssid: ssid, ok: ok}
+	oldChecker := ssidChecker
+	oldPoll := runSSIDPollDelay
+	oldLog := runSSIDLogInterval
+	ssidChecker = mock
+	runSSIDPollDelay = 10 * time.Millisecond
+	runSSIDLogInterval = 10 * time.Millisecond
+	t.Cleanup(func() {
+		ssidChecker = oldChecker
+		runSSIDPollDelay = oldPoll
+		runSSIDLogInterval = oldLog
+	})
+	return mock
+}
 
 func TestProbeRefusesRealNetworkWithoutConfirmationBeforeNetworkInspection(t *testing.T) {
 	var stdout, stderr bytes.Buffer
@@ -26,6 +66,7 @@ func TestProbeRefusesRealNetworkWithoutConfirmationBeforeNetworkInspection(t *te
 }
 
 func TestRunOnceCompletesHeartbeatAndLogout(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
 	server, path := runTestConfig(t, sessiontest.NormalScenario())
 	var stdout, stderr bytes.Buffer
 	if err := runWithContext(context.Background(), []string{"run", "--config", path, "--once"}, &stdout, &stderr); err != nil {
@@ -39,6 +80,7 @@ func TestRunOnceCompletesHeartbeatAndLogout(t *testing.T) {
 }
 
 func TestInspectNetLabelsAddressesAsRedacted(t *testing.T) {
+	installMockSSIDChecker(t, "PrivateNetwork", true)
 	_, path := runTestConfig(t, sessiontest.NormalScenario())
 	var stdout, stderr bytes.Buffer
 	if err := runWithContext(context.Background(), []string{"inspect-net", "--config", path}, &stdout, &stderr); err != nil {
@@ -48,12 +90,16 @@ func TestInspectNetLabelsAddressesAsRedacted(t *testing.T) {
 	if !strings.Contains(output, "bind_ip_redacted=") || !strings.Contains(output, "mac_redacted=") {
 		t.Fatalf("ambiguous inspect output: %s", output)
 	}
-	if strings.Contains(output, "127.0.0.1") || strings.Contains(output, "02:00:00:00:00:01") {
+	if !strings.Contains(output, "target_ssid=JLU.PC") || !strings.Contains(output, "ssid_match=false") || !strings.Contains(output, "current_ssid_redacted=<not-target>") {
+		t.Fatalf("inspect output lacks SSID gating state: %s", output)
+	}
+	if strings.Contains(output, "127.0.0.1") || strings.Contains(output, "02:00:00:00:00:01") || strings.Contains(output, "PrivateNetwork") {
 		t.Fatalf("inspect output exposed complete network identity: %s", output)
 	}
 }
 
 func TestRunCancellationPerformsBoundedLogout(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
 	server, path := runTestConfig(t, sessiontest.NormalScenario())
 	ctx, cancel := context.WithCancel(context.Background())
 	var stdout, stderr bytes.Buffer
@@ -81,6 +127,7 @@ func TestRunCancellationPerformsBoundedLogout(t *testing.T) {
 }
 
 func TestRunCredentialRejectionUsesLowFrequencyRetry(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
 	server, path := runTestConfig(t, sessiontest.LoginRejected(0x03))
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
@@ -93,6 +140,142 @@ func TestRunCredentialRejectionUsesLowFrequencyRetry(t *testing.T) {
 		t.Fatalf("credential rejection retried too quickly: %+v", stats)
 	}
 	assertRunLogRedacted(t, stdout.String())
+}
+
+func TestRunWaitsOnNonTargetSSIDWithoutSendingPackets(t *testing.T) {
+	installMockSSIDChecker(t, "PrivateNetwork", true)
+	server, path := runTestConfig(t, sessiontest.NormalScenario())
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	if err := runWithContext(ctx, []string{"run", "--config", path}, &stdout, &stderr); err != nil {
+		t.Fatalf("run non-target SSID: %v", err)
+	}
+	if stats := server.Stats(); stats.Challenges != 0 || stats.Logins != 0 {
+		t.Fatalf("sent authentication packets while SSID mismatched: %+v", stats)
+	}
+	output := stdout.String()
+	if !strings.Contains(output, "waiting_for_target_ssid") {
+		t.Fatalf("missing waiting state log: %s", output)
+	}
+	if strings.Contains(output, "PrivateNetwork") {
+		t.Fatalf("log exposed non-target SSID: %s", output)
+	}
+}
+
+func TestRunStartsAfterSwitchingToTargetSSID(t *testing.T) {
+	mock := installMockSSIDChecker(t, "PrivateNetwork", true)
+	server, path := runTestConfig(t, sessiontest.NormalScenario())
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- runWithContext(ctx, []string{"run", "--config", path, "--once"}, &stdout, &stderr)
+	}()
+	time.Sleep(40 * time.Millisecond)
+	mock.set("JLU.PC", true, nil)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run after SSID switch: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not authenticate after SSID switched to target")
+	}
+	if stats := server.Stats(); stats.Logins != 1 || stats.SuccessfulRounds != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if strings.Contains(stdout.String(), "PrivateNetwork") {
+		t.Fatalf("log exposed non-target SSID: %s", stdout.String())
+	}
+}
+
+func TestRunStopsSessionWhenSSIDLeavesTarget(t *testing.T) {
+	mock := installMockSSIDChecker(t, "JLU.PC", true)
+	server, path := runTestConfig(t, sessiontest.NormalScenario())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- runWithContext(ctx, []string{"run", "--config", path}, &stdout, &stderr)
+	}()
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for server.Stats().SuccessfulRounds < 1 && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	mock.set("PrivateNetwork", true, nil)
+	waitDeadline = time.Now().Add(2 * time.Second)
+	for server.Stats().Logouts < 1 && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run after SSID loss: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not exit after cancellation")
+	}
+	if server.Stats().Logouts != 1 {
+		t.Fatalf("logout count = %d", server.Stats().Logouts)
+	}
+	if strings.Contains(stdout.String(), "PrivateNetwork") {
+		t.Fatalf("log exposed non-target SSID: %s", stdout.String())
+	}
+}
+
+func TestRunConservativelyWaitsWhenSSIDUnknown(t *testing.T) {
+	installMockSSIDChecker(t, "", false)
+	server, path := runTestConfig(t, sessiontest.NormalScenario())
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	if err := runWithContext(ctx, []string{"run", "--config", path}, &stdout, &stderr); err != nil {
+		t.Fatalf("run unknown SSID: %v", err)
+	}
+	if stats := server.Stats(); stats.Challenges != 0 || stats.Logins != 0 {
+		t.Fatalf("sent authentication packets while SSID unknown: %+v", stats)
+	}
+	if !strings.Contains(stdout.String(), "ssid_unknown") {
+		t.Fatalf("missing ssid_unknown log: %s", stdout.String())
+	}
+}
+
+func TestRunConservativelyWaitsWhenSSIDCheckerFails(t *testing.T) {
+	mock := installMockSSIDChecker(t, "", false)
+	mock.set("", false, errors.New("network manager unavailable"))
+	server, path := runTestConfig(t, sessiontest.NormalScenario())
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	if err := runWithContext(ctx, []string{"run", "--config", path}, &stdout, &stderr); err != nil {
+		t.Fatalf("run SSID checker failure: %v", err)
+	}
+	if stats := server.Stats(); stats.Challenges != 0 || stats.Logins != 0 {
+		t.Fatalf("sent authentication packets while SSID checker failed: %+v", stats)
+	}
+	if !strings.Contains(stdout.String(), "ssid_unknown") || strings.Contains(stdout.String(), "network manager unavailable") {
+		t.Fatalf("unexpected checker failure log: %s", stdout.String())
+	}
+}
+
+func TestProbeRejectsNonTargetSSIDWithoutSendingPackets(t *testing.T) {
+	installMockSSIDChecker(t, "PrivateNetwork", true)
+	server, path := runTestConfig(t, sessiontest.NormalScenario())
+	var stdout, stderr bytes.Buffer
+	err := runWithContext(context.Background(), []string{"probe", "--config", path, "--confirm-real-network", "--stage", "challenge"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "does not match target_ssid") {
+		t.Fatalf("probe mismatch error = %v", err)
+	}
+	if stats := server.Stats(); stats.Challenges != 0 {
+		t.Fatalf("probe sent packets while SSID mismatched: %+v", stats)
+	}
+	if strings.Contains(err.Error()+stdout.String()+stderr.String(), "PrivateNetwork") {
+		t.Fatal("probe exposed non-target SSID")
+	}
 }
 
 func runTestConfig(t *testing.T, scenario sessiontest.Scenario) (*sessiontest.FakeServer, string) {
@@ -108,6 +291,7 @@ port = %d
 username = "synthetic_user"
 password = "synthetic-secret"
 interface = %q
+target_ssid = "JLU.PC"
 bind_ip = "127.0.0.1"
 mac = "02:00:00:00:00:01"
 hostname = "synthetic-host"

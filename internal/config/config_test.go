@@ -16,6 +16,9 @@ func TestLoadValid(t *testing.T) {
 	if cfg.Port != 61440 || cfg.Profile.Name == "" {
 		t.Fatalf("unexpected config: %s", cfg.String())
 	}
+	if cfg.TargetSSID != DefaultTargetSSID {
+		t.Fatalf("target_ssid = %q", cfg.TargetSSID)
+	}
 }
 
 func TestLoadExampleConfig(t *testing.T) {
@@ -131,8 +134,22 @@ func TestConfigStringRedactsSensitiveValues(t *testing.T) {
 
 func TestDefaults(t *testing.T) {
 	cfg := Default()
-	if cfg.Port != 61440 || cfg.HeartbeatInterval.String() != "20s" || cfg.Profile.LocalPort != 61440 {
+	if cfg.Port != 61440 || cfg.TargetSSID != "JLU.PC" || cfg.HeartbeatInterval.String() != "20s" || cfg.Profile.LocalPort != 61440 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+}
+
+func TestTargetSSIDValidation(t *testing.T) {
+	cfg := Default()
+	cfg.Server = "auth.example.invalid"
+	cfg.Username = "synthetic_user"
+	cfg.Password = "synthetic-secret"
+	cfg.Interface = "test0"
+	for _, value := range []string{"", "line\nbreak", strings.Repeat("a", 33)} {
+		cfg.TargetSSID = value
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "target_ssid") {
+			t.Fatalf("target_ssid %q validation = %v", value, err)
+		}
 	}
 }
 

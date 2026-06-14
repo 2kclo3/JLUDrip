@@ -12,6 +12,7 @@ JLUDrip 只完成用户本人账号的正常校园网认证。项目不得加入
 - 不自行 daemonize，不 fork 到后台，不写 PID 文件。
 - 不执行 shell、外部命令、脚本或用户提供的命令字符串。
 - 不提供 GUI、Web 后台、远程控制端口或本地管理 socket。
+- 运行时通过 NetworkManager D-Bus 读取指定接口当前 SSID，不调用 `nmcli`、`iw`、`iwgetid` 或 shell。
 
 ## 文件访问
 
@@ -44,6 +45,7 @@ JLUDrip 只完成用户本人账号的正常校园网认证。项目不得加入
 - salt、`md5a`、`tail1`、`tail2`、checksum 输入或服务端 token。
 - 任何可用于离线分析凭据的报文字节串。
 - 默认情况下的完整 IP；确需诊断时仅在显式安全调试模式下做部分遮盖。
+- 非目标 Wi-Fi SSID 的真实名称；只允许显示 `<not-target>` 或 `ssid_unknown`。
 
 项目不提供“打印完整包”的调试开关。协议问题应通过合成测试向量或用户在受控环境自行抓包后，仅提交脱敏结论来诊断。
 
@@ -55,6 +57,7 @@ JLUDrip 只完成用户本人账号的正常校园网认证。项目不得加入
 - 所有响应必须来自当前会话选定的服务端 IP 和端口。
 - 对收到的额外“文件包”只做有界解析和丢弃，不写盘、不加载、不执行。
 - 配置中的 `mac` 只用于本人账号的正常绑定值，不自动枚举、轮换或伪造其他地址。
+- 在发送任何 DrCOM 认证包前，`run` 和默认 `probe` 必须确认当前接口 SSID 等于 `target_ssid`。非目标 SSID 或 SSID 未知时不解析认证服务器、不创建认证 UDP socket、不发送认证包。
 
 ## 输入与协议防护
 
@@ -94,7 +97,7 @@ UMask=0077
 
 ## 受控 Probe 边界
 
-`probe` 是一次性现场验证工具，不是正式认证服务。非 localhost 目标必须显式传入 `--confirm-real-network`，且确认检查发生在 DNS 解析、接口检查和 UDP 建连之前。它只使用配置中的单一 `server:port` 和单一 profile，不扫描服务器、不枚举 profile、不轮换 MAC/IP，也不在源端口冲突时自动回退。
+`probe` 是一次性现场验证工具，不是正式认证服务。非 localhost 目标必须显式传入 `--confirm-real-network`，且确认检查发生在 DNS 解析、接口检查和 UDP 建连之前。默认 probe 也执行 `target_ssid` gating；`--skip-ssid-check` 只用于 localhost fake server 或明确受控的开发诊断，不建议在真实网络使用。它只使用配置中的单一 `server:port` 和单一 profile，不扫描服务器、不枚举 profile、不轮换 MAC/IP，也不在源端口冲突时自动回退。
 
 每次 probe 同时受总请求数、总时限、单次 I/O 时限和最多三轮心跳约束。`full` 最多执行一次 Challenge/Login、有限心跳和有界 best-effort logout，不进入长期循环。JSON 与文本输出只包含响应类型、长度、耗时、错误类别和遮盖后的网络标识；不保存原始请求、原始响应或会话材料。
 
@@ -102,7 +105,9 @@ UMask=0077
 
 ## Run 与部署边界
 
-`run` 是前台长期模式，不 daemonize、不写 PID 文件、不执行 shell，也不读取配置之外的用户文件。日志只包含状态、错误分类、退避时长、接口名和明确标注为 redacted 的网络标识。SIGINT/SIGTERM 触发 context 取消和有界 best-effort logout。
+`run` 是前台长期模式，不 daemonize、不写 PID 文件、不执行 shell，也不读取配置之外的用户文件。日志只包含状态、错误分类、退避时长、接口名、公开目标 SSID 和明确标注为 redacted 的网络标识。SIGINT/SIGTERM 触发 context 取消和有界 best-effort logout。
+
+当设备临时连接其他 Wi-Fi、热点或无法读取 SSID 时，`run` 进入 `waiting_for_target_ssid`，不发送 DrCOM 包，也不记录当前非目标 SSID 名称。切回 `JLU.PC` 后由下一轮低频轮询恢复认证。在线后离开目标 SSID 会停止心跳并清理会话材料，最多执行有界 best-effort logout。
 
 安装脚本是管理员显式执行的部署工具，不属于客户端运行时。它不写入凭据、不覆盖已有配置、不执行 probe，且默认不启动认证。dispatcher 只读取不含凭据的 `/etc/jludrip/interface`，sleep hook 不读取任何配置；两者只调用固定的 `systemctl` 操作。
 

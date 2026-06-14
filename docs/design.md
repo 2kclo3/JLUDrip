@@ -17,6 +17,7 @@ JLUDrip/
   internal/
     config/              # 配置加载、默认值、校验、敏感字段遮盖
     netinfo/             # 接口、IPv4、MAC、路由选择
+    netstate/            # NetworkManager SSID 检测与可 mock 网络状态
     protocol/            # 纯包编码/解码、摘要和校验算法
     session/             # Challenge/Login/Heartbeat/Logout 状态机
     retry/               # 退避、抖动、错误分类
@@ -42,6 +43,7 @@ JLUDrip/
 | `username` | 必须 | 否 | 禁止写入日志 |
 | `password` | 必须 | 否 | 禁止写入日志；配置文件权限必须严格 |
 | `interface` | 必须 | 否 | 必须显式配置，禁止随机或按枚举顺序选择网卡 |
+| `target_ssid` | 可默认 | 否 | 默认 `JLU.PC`；长期运行只在该 SSID 下发送 DrCOM 包 |
 | `bind_ip` | 可选 | 可以 | 默认从 `interface` 的活动 IPv4 获取；显式值必须属于该接口 |
 | `mac` | 条件必需 | 可以 | 默认读取 `interface` 硬件地址；若账号绑定记录不同则由用户显式配置，绝不猜测或轮换 |
 | `hostname` | 可选 | 否 | 按协议字节上限校验，超长时报错而非截断 |
@@ -52,7 +54,7 @@ JLUDrip/
 | `reconnect.multiplier` | 可默认 | 否 | 默认 `2.0` |
 | `reconnect.jitter` | 可默认 | 否 | 默认 `0.2` |
 
-`[profile]` 当前支持且只支持：`name`、`challenge_version`、`auth_version`、`adapter_num`、`control_check`、`ip_dog`、`initial_keepalive_version`、`bind_local_port`、`local_port`。默认组合已在当前环境完成受控验证；任何常量或源端口模式改动都会回到 unverified。配置解析采用严格模式，任何其他字段都会以完整 dotted name、文件、行号和列号报错。
+`target_ssid` 必须是 1..32 字节且不含控制字符。空值不用于真实部署；默认值为 `JLU.PC`，这是长期运行时避免在家庭 Wi-Fi、热点或其他实验室网络上访问认证服务器的保护。`[profile]` 当前支持且只支持：`name`、`challenge_version`、`auth_version`、`adapter_num`、`control_check`、`ip_dog`、`initial_keepalive_version`、`bind_local_port`、`local_port`。默认组合已在当前环境完成受控验证；任何常量或源端口模式改动都会回到 unverified。配置解析采用严格模式，任何其他字段都会以完整 dotted name、文件、行号和列号报错。
 
 TOML 双引号 basic string 与单引号 literal string 均受支持。解析错误不得回显源文件行内容，以免把 username 或 password 带入终端和日志。
 
@@ -78,7 +80,7 @@ TOML 双引号 basic string 与单引号 literal string 均受支持。解析错
 建议状态：
 
 ```text
-Starting -> WaitingForNetwork -> Challenging -> LoggingIn -> Online
+Starting -> WaitingForNetwork -> WaitingForTargetSSID -> Challenging -> LoggingIn -> Online
 Online -> Reconnecting -> WaitingForNetwork/Challenging
 Any -> Stopping -> BestEffortLogout -> Stopped
 ```
@@ -86,6 +88,9 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 关键约束：
 
 - 一个进程只维护一个 UDP socket 和一个活动会话。
+- 每次 Challenge/Login 之前必须确认接口存在、接口 up、有 IPv4，且当前 SSID 等于 `target_ssid`。
+- SSID 不匹配或无法获取时进入 `WaitingForTargetSSID`，不解析认证服务器、不创建 UDP transport、不发送认证包。
+- 在线后若 SSID 离开目标值，停止心跳、取消当前 session、清理会话材料，并进入 `WaitingForTargetSSID`。
 - 每个会话拥有独立的 salt、`md5a`、`tail1`、`tail2`、keepalive version 和序号。
 - socket 重建、接口地址变化或重新登录时，旧会话材料全部清零或丢弃。
 - 所有网络操作都有 deadline，并响应 `context.Context` 取消。
@@ -106,6 +111,7 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 - 连续心跳失败阈值建议默认为 3；达到阈值后完整重登。
 - 退避使用单调时钟和抖动，并可被网络恢复事件提前唤醒。
 - DNS 在每次新会话前重新解析；会话中固定使用已验证端点，避免响应来源漂移。
+- DNS 解析位于 SSID gating 之后；非目标 SSID 下不会为了认证流程访问校园认证端点。
 - NetworkManager dispatcher 与 system sleep hook 只负责 `try-restart` systemd 服务，不传递凭据。
 - systemd 使用 `Restart=always` 处理崩溃或进程退出；常规断线优先由程序内部恢复。
 - 记录状态变化、错误类别、重试次数和延迟，不记录凭据、完整包或会话 token。
@@ -141,4 +147,10 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 
 `jludrip run` 使用同一 session 状态机长期执行 Challenge、Login、Heartbeat 和失败重连。SIGINT/SIGTERM 或 `--max-runtime` 取消 context 后执行有界 best-effort logout。`--once` 将心跳轮数限制为一轮，适合部署前短时确认；默认值 `0` 表示长期运行。
 
-启动阶段的 DNS、接口或 DHCP 未就绪会使用配置退避等待；源端口绑定冲突和配置错误明确退出。运行中连续三轮心跳失败会清空会话材料并重新认证。程序不 daemonize、不写 PID 文件、不执行 shell，systemd 只管理前台进程生命周期。
+启动阶段的接口或 DHCP 未就绪会使用配置退避等待；目标 SSID 不匹配或未知时使用低频轮询等待，不触发认证重试。切回 `JLU.PC` 后下一轮轮询进入 Challenge。源端口绑定冲突和配置错误明确退出。运行中连续三轮心跳失败会清空会话材料并重新检查 SSID 后重新认证。程序不 daemonize、不写 PID 文件、不执行 shell，systemd 只管理前台进程生命周期。
+
+## Target SSID Gating
+
+Linux/Pop!_OS 下通过 NetworkManager 系统 D-Bus 查询指定 interface 的当前 Wi-Fi SSID。实现不调用 `nmcli`、`iwgetid`、`iw` 或 shell，也不需要 root。若 D-Bus 或 NetworkManager 不可用，真实 `run` 默认保守等待并记录 `ssid_unknown`，不会发送认证包；自动测试通过 mock checker 覆盖匹配、非匹配和未知状态。
+
+允许日志输出目标 SSID `JLU.PC`，因为它是公开校园网名称。非目标 SSID 只显示为 `<not-target>` 或错误类别，不记录真实名称。`inspect-net` 使用 `ssid_match=true|false|unknown` 和 `current_ssid_redacted=<target>|<not-target>|<unknown>` 表达状态。
