@@ -466,6 +466,8 @@ func safeError(err error) (retry.Class, string) {
 	switch class {
 	case retry.ClassCanceled:
 		return class, "probe canceled"
+	case retry.ClassAuthReject:
+		return class, "authentication failed; check the configured JLU username and password"
 	case retry.ClassCredential:
 		return class, "credentials were rejected"
 	case retry.ClassPolicy:

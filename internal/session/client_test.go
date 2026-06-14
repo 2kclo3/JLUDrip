@@ -154,8 +154,11 @@ func TestSessionLoginRejectionDoesNotRetry(t *testing.T) {
 	done := runClient(t, client, context.Background())
 	err := waitRun(t, done)
 	var sessionErr *Error
-	if !errors.As(err, &sessionErr) || sessionErr.Class != retry.ClassCredential {
+	if !errors.As(err, &sessionErr) || sessionErr.Class != retry.ClassAuthReject {
 		t.Fatalf("Run() error = %v", err)
+	}
+	if client.State() != StateStopped {
+		t.Fatalf("final state = %s", client.State())
 	}
 	time.Sleep(30 * time.Millisecond)
 	stats := server.Stats()

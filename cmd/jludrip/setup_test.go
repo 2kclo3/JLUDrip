@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/2kclo3/JLUDrip/internal/config"
+	"github.com/2kclo3/JLUDrip/internal/probe"
+	"github.com/2kclo3/JLUDrip/internal/retry"
 )
 
 type mockSetupDetector struct {
@@ -50,6 +52,8 @@ type mockSetupValidator struct {
 	probes   int
 	runs     int
 	err      error
+	probeErr error
+	runErr   error
 }
 
 func (m *mockSetupValidator) CheckConfig(string) error {
@@ -64,22 +68,30 @@ func (m *mockSetupValidator) InspectNet(string) error {
 
 func (m *mockSetupValidator) ProbeFull(context.Context, string) error {
 	m.probes++
+	if m.probeErr != nil {
+		return m.probeErr
+	}
 	return m.err
 }
 
 func (m *mockSetupValidator) RunOnce(context.Context, string) error {
 	m.runs++
+	if m.runErr != nil {
+		return m.runErr
+	}
 	return m.err
 }
 
 type mockSetupSystem struct {
-	userExists bool
-	binary     bool
-	created    bool
-	unit       bool
-	chowned    bool
-	reloaded   bool
-	enabled    bool
+	userExists      bool
+	binary          bool
+	created         bool
+	unit            bool
+	chowned         bool
+	reloaded        bool
+	enabled         bool
+	active          bool
+	serviceReloaded bool
 }
 
 func (m *mockSetupSystem) UserExists(string) bool { return m.userExists }
@@ -95,6 +107,8 @@ func (m *mockSetupSystem) ChownConfig(string, string, string) error {
 }
 func (m *mockSetupSystem) DaemonReload() error      { m.reloaded = true; return nil }
 func (m *mockSetupSystem) EnableNow() error         { m.enabled = true; return nil }
+func (m *mockSetupSystem) ServiceActive() bool      { return m.active }
+func (m *mockSetupSystem) ReloadService() error     { m.serviceReloaded = true; return nil }
 func (m *mockSetupSystem) BinaryExists(string) bool { return m.binary }
 
 func installSetupMocks(t *testing.T, detector setupDetector, validator *mockSetupValidator, system *mockSetupSystem) {
@@ -306,6 +320,80 @@ func TestSetupPasswordNotInErrors(t *testing.T) {
 	}
 	if strings.Contains(stdout.String()+stderr.String()+err.Error(), secret) {
 		t.Fatal("setup exposed password in output or error")
+	}
+}
+
+func TestSetupAuthRejectShowsClearMessageAndDoesNotEnableService(t *testing.T) {
+	iface := loopbackInterfaceName(t)
+	secret := "synthetic-secret"
+	validator := &mockSetupValidator{probeErr: &probe.Error{Class: retry.ClassAuthReject, Message: "authentication failed"}}
+	system := &mockSetupSystem{binary: true}
+	installSetupMocks(t, setupDetectorFor(t, iface, "JLU.PC", true), validator, system)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	var stdout, stderr bytes.Buffer
+	input := strings.NewReader("synthetic_user\n" + secret + "\ny\n")
+	err := runSetup(context.Background(), []string{"--config", path}, input, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "authentication failed") {
+		t.Fatalf("setup auth reject error = %v", err)
+	}
+	output := stdout.String() + stderr.String() + err.Error()
+	if !strings.Contains(output, "Authentication failed. Please check your JLU username and password.") ||
+		!strings.Contains(output, "Config was written, but validation failed") {
+		t.Fatalf("missing clear auth failure message: %s", output)
+	}
+	if strings.Contains(output, secret) || strings.Contains(output, "synthetic_user") {
+		t.Fatalf("setup auth failure exposed sensitive data: %s", output)
+	}
+	if system.enabled {
+		t.Fatal("setup enabled service after auth rejection")
+	}
+	if validator.probes != 1 || validator.runs != 0 {
+		t.Fatalf("unexpected validator calls = %+v", validator)
+	}
+}
+
+func TestSetupUpdateCredentialsOnlyChangesCredentialsAndReloads(t *testing.T) {
+	iface := loopbackInterfaceName(t)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg, err := setupConfig("old_user", "old-secret", iface, "JLU.PC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Server = "localhost"
+	cfg.Port = 61440
+	cfg.BindIP = "127.0.0.1"
+	cfg.MAC = "02:00:00:00:00:01"
+	cfg.Hostname = "kept-host"
+	if err := writeSetupConfig(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	validator := &mockSetupValidator{}
+	system := &mockSetupSystem{active: true}
+	installSetupMocks(t, setupDetectorFor(t, iface, "PrivateNetwork", true), validator, system)
+	var stdout, stderr bytes.Buffer
+	err = runSetup(context.Background(), []string{"--config", path, "--update-credentials", "--reload-service"}, strings.NewReader("new_user\nnew-secret\n"), &stdout, &stderr)
+	if err != nil {
+		t.Fatalf("update credentials: %v\nstdout=%s\nstderr=%s", err, stdout.String(), stderr.String())
+	}
+	updated, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Username != "new_user" || updated.Password != "new-secret" {
+		t.Fatalf("credentials were not updated: %s", updated.String())
+	}
+	if updated.Interface != iface || updated.TargetSSID != "JLU.PC" || updated.Hostname != "kept-host" || updated.Profile.Name != cfg.Profile.Name {
+		t.Fatalf("non-credential fields changed: %s", updated.String())
+	}
+	if validator.checks != 1 || validator.probes != 0 || validator.runs != 0 {
+		t.Fatalf("unexpected validation calls = %+v", validator)
+	}
+	if !system.serviceReloaded {
+		t.Fatal("service reload was not requested")
+	}
+	output := stdout.String() + stderr.String()
+	if strings.Contains(output, "old-secret") || strings.Contains(output, "new-secret") || strings.Contains(output, "PrivateNetwork") {
+		t.Fatalf("update credentials exposed sensitive data: %s", output)
 	}
 }
 

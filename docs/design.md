@@ -102,7 +102,7 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 ## 错误分类
 
 - `ConfigError`：字段缺失、格式错误、接口不存在、MAC/IP 不匹配本机配置。启动失败。
-- `CredentialOrPolicyError`：密码错误、账号冻结、IP/MAC 绑定拒绝、客户端版本拒绝。长期 `run` 按 `reconnect.max_delay` 低频等待；`--once` 明确返回错误。
+- `auth_reject` / `CredentialOrPolicyError`：密码错误、账号冻结、IP/MAC 绑定拒绝、客户端版本拒绝。长期 `run` 进入 `waiting_for_valid_credentials`，等待 SIGHUP、`systemctl reload` 或低频配置文件变更检查；`--once` 明确返回错误。
 - `TransientNetworkError`：超时、网络不可达、DNS 暂时失败、接口未就绪。内部退避重连。
 - `ProtocolError`：短包、未知响应、状态不一致。有限重试后重建会话。
 - `InternalError`：不变量破坏。退出，由 systemd 拉起并保留可诊断日志。
@@ -114,6 +114,9 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 - 退避使用单调时钟和抖动，并可被网络恢复事件提前唤醒。
 - DNS 在每次新会话前重新解析；会话中固定使用已验证端点，避免响应来源漂移。
 - DNS 解析位于 SSID gating 之后；非目标 SSID 下不会为了认证流程访问校园认证端点。
+- 账号/密码被拒绝后不继续认证请求；只有配置 reload 或配置文件确实变更后才重新尝试。
+- `run` 捕获 SIGHUP 并重新读取配置。新配置合法时清理旧会话并重新认证；新配置非法时输出脱敏 `config_reload_failed` 并保留安全状态。
+- 配置文件变更兜底检查为低频轮询，避免 busy-loop；等待 SSID、等待网络、等待有效凭据和 D-Bus 失败路径均有明确 sleep/backoff。
 - NetworkManager dispatcher 与 system sleep hook 只负责 `try-restart` systemd 服务，不传递凭据。
 - systemd 使用 `Restart=always` 处理崩溃或进程退出；常规断线优先由程序内部恢复。
 - 记录状态变化、错误类别、重试次数和延迟，不记录凭据、完整包或会话 token。
@@ -166,3 +169,5 @@ Linux/Pop!_OS 下通过 NetworkManager 系统 D-Bus 查询指定 interface 的�
 setup 写完整 `/etc/jludrip/config.toml`，权限 `0600`。若已有配置，默认不覆盖，除非用户确认或传入 `--force`。密码使用终端无回显读取；不支持命令行参数或环境变量传密码。
 
 setup 可在用户确认后运行受控 `probe full --heartbeat-rounds 3` 与 `run --once`。当前不在 `JLU.PC` 时，默认拒绝发 probe 包；`--no-probe` 可只写配置和做静态/本机网络检查。systemd 启用默认询问，`--enable-service` 才自动执行固定的 user/unit/systemctl 操作。
+
+`setup --update-credentials` 读取现有配置，只替换 username/password 并保留已验证的接口、SSID、profile、重连和心跳参数。写入使用同目录临时文件、`0600` 权限和原子 rename；可通过 `--reload-service` 请求 systemd reload，使运行中的 `run` 收到 SIGHUP 后重新认证。

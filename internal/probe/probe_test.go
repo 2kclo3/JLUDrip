@@ -159,7 +159,7 @@ func TestProbeChallengeTimeoutStopsAtRequestLimit(t *testing.T) {
 func TestProbeLoginRejectionDoesNotRetry(t *testing.T) {
 	options := testOptions(StageLogin, 10)
 	result, server, err := runScenario(t, sessiontest.LoginRejected(0x03), options)
-	if err == nil || result.FinalErrorClass != string(retry.ClassCredential) {
+	if err == nil || result.FinalErrorClass != string(retry.ClassAuthReject) {
 		t.Fatalf("Run() = class %q, error %v", result.FinalErrorClass, err)
 	}
 	if stats := server.Stats(); stats.Logins != 1 || stats.Logouts != 0 {

@@ -5,16 +5,18 @@ import "sync"
 type State string
 
 const (
-	StateStarting             State = "starting"
-	StateWaitingForNetwork    State = "waiting_for_network"
-	StateWaitingForTargetSSID State = "waiting_for_target_ssid"
-	StateChallenging          State = "challenging"
-	StateLoggingIn            State = "logging_in"
-	StateOnline               State = "online"
-	StateReconnecting         State = "reconnecting"
-	StateStopping             State = "stopping"
-	StateBestEffortLogout     State = "best_effort_logout"
-	StateStopped              State = "stopped"
+	StateStarting                   State = "starting"
+	StateWaitingForNetwork          State = "waiting_for_network"
+	StateWaitingForTargetSSID       State = "waiting_for_target_ssid"
+	StateWaitingForValidCredentials State = "waiting_for_valid_credentials"
+	StateReloadingConfig            State = "reloading_config"
+	StateChallenging                State = "challenging"
+	StateLoggingIn                  State = "logging_in"
+	StateOnline                     State = "online"
+	StateReconnecting               State = "reconnecting"
+	StateStopping                   State = "stopping"
+	StateBestEffortLogout           State = "best_effort_logout"
+	StateStopped                    State = "stopped"
 )
 
 type stateTracker struct {

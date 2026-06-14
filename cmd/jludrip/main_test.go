@@ -43,15 +43,29 @@ func installMockSSIDChecker(t *testing.T, ssid string, ok bool) *mockSSIDChecker
 	oldChecker := ssidChecker
 	oldPoll := runSSIDPollDelay
 	oldLog := runSSIDLogInterval
+	oldConfigCheck := runConfigCheckInterval
 	ssidChecker = mock
 	runSSIDPollDelay = 10 * time.Millisecond
 	runSSIDLogInterval = 10 * time.Millisecond
+	runConfigCheckInterval = 10 * time.Millisecond
 	t.Cleanup(func() {
 		ssidChecker = oldChecker
 		runSSIDPollDelay = oldPoll
 		runSSIDLogInterval = oldLog
+		runConfigCheckInterval = oldConfigCheck
 	})
 	return mock
+}
+
+func installMockRunReloadSignal(t *testing.T) chan struct{} {
+	t.Helper()
+	reloads := make(chan struct{}, 4)
+	old := runReloadSignal
+	runReloadSignal = func(context.Context) (<-chan struct{}, func()) {
+		return reloads, func() {}
+	}
+	t.Cleanup(func() { runReloadSignal = old })
+	return reloads
 }
 
 func TestProbeRefusesRealNetworkWithoutConfirmationBeforeNetworkInspection(t *testing.T) {
@@ -179,7 +193,99 @@ func TestRunCredentialRejectionUsesLowFrequencyRetry(t *testing.T) {
 	if stats.Logins != 1 || stats.Challenges != 1 {
 		t.Fatalf("credential rejection retried too quickly: %+v", stats)
 	}
+	if !strings.Contains(stdout.String(), "waiting_for_valid_credentials") || !strings.Contains(stdout.String(), "auth_reject") {
+		t.Fatalf("missing credential wait log: %s", stdout.String())
+	}
 	assertRunLogRedacted(t, stdout.String())
+}
+
+func TestRunAuthRejectWaitsForConfigChangeBeforeRetry(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
+	rejecting, path := runTestConfig(t, sessiontest.LoginRejected(0x03))
+	normal, _ := sessiontest.NewFakeServer(sessiontest.NormalScenario())
+	t.Cleanup(func() { _ = normal.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- runWithContext(ctx, []string{"run", "--config", path}, &stdout, &stderr)
+	}()
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for rejecting.Stats().Logins < 1 && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(40 * time.Millisecond)
+	if stats := rejecting.Stats(); stats.Logins != 1 {
+		t.Fatalf("auth reject retried before config changed: %+v", stats)
+	}
+	replaceConfigPort(t, path, rejecting.Addr().Port, normal.Addr().Port)
+	waitDeadline = time.Now().Add(2 * time.Second)
+	for normal.Stats().SuccessfulRounds < 1 && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run reload after auth reject: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not stop")
+	}
+	if stats := normal.Stats(); stats.Logins != 1 || stats.SuccessfulRounds < 1 {
+		t.Fatalf("normal server stats = %+v", stats)
+	}
+	output := stdout.String()
+	for _, required := range []string{"waiting_for_valid_credentials", "config changed; reloading", "config reloaded", "reauthenticating"} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("missing %q in output: %s", required, output)
+		}
+	}
+	assertRunLogRedacted(t, output)
+}
+
+func TestRunReloadSignalReloadsConfiguration(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
+	reloads := installMockRunReloadSignal(t)
+	first, path := runTestConfig(t, sessiontest.NormalScenario())
+	second, _ := sessiontest.NewFakeServer(sessiontest.NormalScenario())
+	t.Cleanup(func() { _ = second.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- runWithContext(ctx, []string{"run", "--config", path}, &stdout, &stderr)
+	}()
+	waitDeadline := time.Now().Add(2 * time.Second)
+	for first.Stats().SuccessfulRounds < 1 && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	replaceConfigPort(t, path, first.Addr().Port, second.Addr().Port)
+	reloads <- struct{}{}
+	waitDeadline = time.Now().Add(2 * time.Second)
+	for second.Stats().SuccessfulRounds < 1 && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run SIGHUP reload: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not stop")
+	}
+	if first.Stats().Logouts < 1 {
+		t.Fatalf("old session did not logout before reload: %+v", first.Stats())
+	}
+	if second.Stats().Logins != 1 {
+		t.Fatalf("new config was not used: %+v", second.Stats())
+	}
+	if !strings.Contains(stdout.String(), "config_reloaded") {
+		t.Fatalf("missing reload log: %s", stdout.String())
+	}
 }
 
 func TestRunWaitsOnNonTargetSSIDWithoutSendingPackets(t *testing.T) {
@@ -360,6 +466,23 @@ local_port = 0
 		t.Fatal(err)
 	}
 	return server, path
+}
+
+func replaceConfigPort(t *testing.T, path string, oldPort, newPort int) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldLine := fmt.Sprintf("port = %d", oldPort)
+	newLine := fmt.Sprintf("port = %d", newPort)
+	updated := strings.Replace(string(data), oldLine, newLine, 1)
+	if updated == string(data) {
+		t.Fatalf("did not find %q in config", oldLine)
+	}
+	if err := os.WriteFile(path, []byte(updated), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func loopbackInterfaceName(t *testing.T) string {

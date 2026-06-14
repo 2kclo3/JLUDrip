@@ -37,6 +37,7 @@ func TestSystemdUnitUsesHardenedForegroundRun(t *testing.T) {
 	unit := string(data)
 	for _, required := range []string{
 		"User=jludrip", "ExecStart=/usr/local/bin/jludrip run --config /etc/jludrip/config.toml",
+		"ExecReload=/bin/kill -HUP $MAINPID",
 		"Restart=always", "NoNewPrivileges=yes", "ProtectHome=yes", "RestrictAddressFamilies=AF_INET AF_UNIX", "LimitCORE=0",
 	} {
 		if !strings.Contains(unit, required) {

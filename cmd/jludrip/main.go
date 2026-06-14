@@ -29,10 +29,42 @@ import (
 )
 
 var (
-	ssidChecker        netstate.SSIDChecker = networkmanager.New()
-	runSSIDPollDelay                        = 3 * time.Second
-	runSSIDLogInterval                      = time.Minute
+	ssidChecker            netstate.SSIDChecker = networkmanager.New()
+	runSSIDPollDelay                            = 3 * time.Second
+	runSSIDLogInterval                          = time.Minute
+	runConfigCheckInterval                      = time.Minute
+	runReloadSignal                             = realRunReloadSignal
 )
+
+type reloadSignalFunc func(context.Context) (<-chan struct{}, func())
+
+func realRunReloadSignal(ctx context.Context) (<-chan struct{}, func()) {
+	signals := make(chan os.Signal, 1)
+	reloads := make(chan struct{}, 1)
+	done := make(chan struct{})
+	signal.Notify(signals, syscall.SIGHUP)
+	go func() {
+		defer close(reloads)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-done:
+				return
+			case <-signals:
+				select {
+				case reloads <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	stop := func() {
+		signal.Stop(signals)
+		close(done)
+	}
+	return reloads, stop
+}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -74,6 +106,60 @@ func runWithContext(ctx context.Context, args []string, stdout, stderr io.Writer
 	}
 }
 
+type runLoadedConfig struct {
+	cfg         config.Config
+	profile     drcomd.Profile
+	backoff     *retry.Backoff
+	fingerprint configFingerprint
+}
+
+type configFingerprint struct {
+	modTime time.Time
+	size    int64
+}
+
+func loadRunConfig(path string) (runLoadedConfig, error) {
+	cfg, err := config.Load(path)
+	if err != nil {
+		return runLoadedConfig{}, err
+	}
+	profile, err := probe.ProfileFromConfig(cfg.Profile)
+	if err != nil {
+		return runLoadedConfig{}, errors.New("validated current-environment profile is invalid")
+	}
+	backoff, err := retry.NewBackoff(
+		cfg.Reconnect.InitialDelay.Duration(),
+		cfg.Reconnect.MaxDelay.Duration(),
+		cfg.Reconnect.Multiplier,
+		cfg.Reconnect.Jitter,
+		nil,
+	)
+	if err != nil {
+		return runLoadedConfig{}, errors.New("reconnect configuration is invalid")
+	}
+	fingerprint, err := readConfigFingerprint(path)
+	if err != nil {
+		return runLoadedConfig{}, err
+	}
+	return runLoadedConfig{cfg: cfg, profile: profile, backoff: backoff, fingerprint: fingerprint}, nil
+}
+
+func readConfigFingerprint(path string) (configFingerprint, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return configFingerprint{}, err
+	}
+	return configFingerprint{modTime: info.ModTime(), size: info.Size()}, nil
+}
+
+func configChanged(path string, previous configFingerprint) bool {
+	current, err := readConfigFingerprint(path)
+	if err != nil {
+		return true
+	}
+	return !current.modTime.Equal(previous.modTime) || current.size != previous.size
+}
+
 func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	set := flag.NewFlagSet("run", flag.ContinueOnError)
 	set.SetOutput(stderr)
@@ -94,23 +180,9 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if *maxRuntime < 0 {
 		return errors.New("--max-runtime must not be negative")
 	}
-	cfg, err := config.Load(*path)
+	loaded, err := loadRunConfig(*path)
 	if err != nil {
 		return err
-	}
-	profile, err := probe.ProfileFromConfig(cfg.Profile)
-	if err != nil {
-		return errors.New("validated current-environment profile is invalid")
-	}
-	backoff, err := retry.NewBackoff(
-		cfg.Reconnect.InitialDelay.Duration(),
-		cfg.Reconnect.MaxDelay.Duration(),
-		cfg.Reconnect.Multiplier,
-		cfg.Reconnect.Jitter,
-		nil,
-	)
-	if err != nil {
-		return errors.New("reconnect configuration is invalid")
 	}
 	logger := securelog.New(stdout, slog.LevelInfo)
 	if *jsonLog {
@@ -121,11 +193,15 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		ctx, cancel = context.WithTimeout(ctx, *maxRuntime)
 		defer cancel()
 	}
+	reloadCh, stopReload := runReloadSignal(ctx)
+	defer stopReload()
 
 	lastSSIDLog := time.Time{}
+	lastCredentialLog := time.Time{}
 	pendingReauthReason := ""
 	for {
-		client, err := buildSessionClient(ctx, cfg, profile, backoff, logger, *once, *logHeartbeats)
+		cfg := loaded.cfg
+		client, err := buildSessionClient(ctx, cfg, loaded.profile, loaded.backoff, logger, *once, *logHeartbeats)
 		if err == nil {
 			if pendingReauthReason != "" {
 				logger.Info("reauthenticating", "reason", pendingReauthReason)
@@ -134,13 +210,26 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 			sessionCtx, cancelSession := context.WithCancel(ctx)
 			var ssidLost atomic.Bool
 			stopMonitor := startTargetSSIDMonitor(sessionCtx, cfg.Interface, cfg.TargetSSID, logger, cancelSession, &ssidLost)
-			runErr := client.Run(sessionCtx)
+			runDone := make(chan error, 1)
+			go func() { runDone <- client.Run(sessionCtx) }()
+			runErr, reload, contextDone := waitForSessionOrReload(ctx, *path, loaded.fingerprint, reloadCh, runDone, logger, cancelSession)
 			cancelSession()
 			stopMonitor()
+			if contextDone {
+				return nil
+			}
+			if reload != nil {
+				loaded = *reload
+				pendingReauthReason = "config_reloaded"
+				continue
+			}
 			if ssidLost.Load() {
 				pendingReauthReason = "target_ssid_restored"
-				if !waitForRunRetry(ctx, runSSIDPollDelay) {
+				if event := waitForRunRetry(ctx, *path, loaded.fingerprint, reloadCh, runSSIDPollDelay, logger); event.contextDone {
 					return nil
+				} else if event.reload != nil {
+					loaded = *event.reload
+					pendingReauthReason = "config_reloaded"
 				}
 				continue
 			}
@@ -148,13 +237,24 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 				return runErr
 			}
 			var sessionErr *session.Error
-			if !errors.As(runErr, &sessionErr) || (sessionErr.Class != retry.ClassCredential && sessionErr.Class != retry.ClassPolicy) {
+			if !errors.As(runErr, &sessionErr) || (sessionErr.Class != retry.ClassAuthReject && sessionErr.Class != retry.ClassCredential && sessionErr.Class != retry.ClassPolicy) {
 				return runErr
 			}
-			delay := cfg.Reconnect.MaxDelay.Duration()
-			logger.Info("authentication rejected; low-frequency retry scheduled", "class", sessionErr.Class, "delay", delay)
-			if !waitForRunRetry(ctx, delay) {
+			if lastCredentialLog.IsZero() || time.Since(lastCredentialLog) >= runSSIDLogInterval {
+				logger.Info("waiting for valid credentials; rerun setup or update config",
+					"state", session.StateWaitingForValidCredentials,
+					"error_class", sessionErr.Class,
+					"next_action", "wait_for_valid_credentials",
+				)
+				lastCredentialLog = time.Now()
+			}
+			event := waitForCredentialReload(ctx, *path, loaded.fingerprint, reloadCh, logger)
+			if event.contextDone {
 				return nil
+			}
+			if event.reload != nil {
+				loaded = *event.reload
+				pendingReauthReason = "config_reloaded"
 			}
 			continue
 		}
@@ -179,30 +279,114 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 				)
 				lastSSIDLog = time.Now()
 			}
-			if !waitForRunRetry(ctx, runSSIDPollDelay) {
+			event := waitForRunRetry(ctx, *path, loaded.fingerprint, reloadCh, runSSIDPollDelay, logger)
+			if event.contextDone {
 				return nil
+			}
+			if event.reload != nil {
+				loaded = *event.reload
+				pendingReauthReason = "config_reloaded"
+				continue
 			}
 			pendingReauthReason = "target_ssid_restored"
 			continue
 		}
-		delay := backoff.Next()
+		delay := loaded.backoff.Next()
 		logger.Info("waiting for configured network", "class", retry.ClassTransient, "delay", delay, "interface", cfg.Interface)
-		if !waitForRunRetry(ctx, delay) {
+		event := waitForRunRetry(ctx, *path, loaded.fingerprint, reloadCh, delay, logger)
+		if event.contextDone {
 			return nil
+		}
+		if event.reload != nil {
+			loaded = *event.reload
+			pendingReauthReason = "config_reloaded"
+			continue
 		}
 		pendingReauthReason = "network_restored"
 	}
 }
 
-func waitForRunRetry(ctx context.Context, delay time.Duration) bool {
+type runWaitEvent struct {
+	reload      *runLoadedConfig
+	contextDone bool
+}
+
+func waitForRunRetry(ctx context.Context, path string, fingerprint configFingerprint, reloadCh <-chan struct{}, delay time.Duration, logger session.Logger) runWaitEvent {
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-timer.C:
-		return true
+	ticker := time.NewTicker(runConfigCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return runWaitEvent{contextDone: true}
+		case <-reloadCh:
+			return runWaitEvent{reload: tryLoadRunConfig(path, logger)}
+		case <-ticker.C:
+			if configChanged(path, fingerprint) {
+				return runWaitEvent{reload: tryLoadRunConfig(path, logger)}
+			}
+		case <-timer.C:
+			return runWaitEvent{}
+		}
 	}
+}
+
+func waitForCredentialReload(ctx context.Context, path string, fingerprint configFingerprint, reloadCh <-chan struct{}, logger session.Logger) runWaitEvent {
+	ticker := time.NewTicker(runConfigCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return runWaitEvent{contextDone: true}
+		case <-reloadCh:
+			return runWaitEvent{reload: tryLoadRunConfig(path, logger)}
+		case <-ticker.C:
+			if configChanged(path, fingerprint) {
+				return runWaitEvent{reload: tryLoadRunConfig(path, logger)}
+			}
+		}
+	}
+}
+
+func waitForSessionOrReload(ctx context.Context, path string, fingerprint configFingerprint, reloadCh <-chan struct{}, runDone <-chan error, logger session.Logger, cancelSession context.CancelFunc) (error, *runLoadedConfig, bool) {
+	ticker := time.NewTicker(runConfigCheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			cancelSession()
+			<-runDone
+			return nil, nil, true
+		case err := <-runDone:
+			return err, nil, false
+		case <-reloadCh:
+			if loaded := tryLoadRunConfig(path, logger); loaded != nil {
+				cancelSession()
+				<-runDone
+				return nil, loaded, false
+			}
+		case <-ticker.C:
+			if configChanged(path, fingerprint) {
+				if loaded := tryLoadRunConfig(path, logger); loaded != nil {
+					cancelSession()
+					<-runDone
+					return nil, loaded, false
+				}
+			}
+		}
+	}
+}
+
+func tryLoadRunConfig(path string, logger session.Logger) *runLoadedConfig {
+	logger.Info("config changed; reloading", "state", session.StateReloadingConfig)
+	loaded, err := loadRunConfig(path)
+	if err != nil {
+		logger.Info("config reload failed", "error_class", "config_reload_failed")
+		return nil
+	}
+	logger.Info("config reloaded", "error_class", "config_reloaded")
+	return &loaded
 }
 
 func ensureTargetSSID(ctx context.Context, info netinfo.Info, targetSSID string) error {
@@ -572,7 +756,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  jludrip --version")
 	fmt.Fprintln(w, "  jludrip check-config --config <path>")
 	fmt.Fprintln(w, "  jludrip inspect-net --config <path>")
-	fmt.Fprintln(w, "  jludrip setup [--config <path>] [--no-probe] [--no-service] [--enable-service] [--interface <name>]")
+	fmt.Fprintln(w, "  jludrip setup [--config <path>] [--no-probe] [--no-service] [--enable-service] [--update-credentials] [--reload-service] [--interface <name>]")
 	fmt.Fprintln(w, "  jludrip probe --config <path> --confirm-real-network [--stage challenge|login|heartbeat|logout|full] [--skip-ssid-check]")
 	fmt.Fprintln(w, "  jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log] [--log-heartbeats]")
 }

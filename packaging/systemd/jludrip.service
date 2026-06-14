@@ -8,6 +8,7 @@ Type=simple
 User=jludrip
 Group=jludrip
 ExecStart=/usr/local/bin/jludrip run --config /etc/jludrip/config.toml
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5s
 TimeoutStopSec=8s

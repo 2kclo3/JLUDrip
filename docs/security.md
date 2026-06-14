@@ -86,7 +86,7 @@ ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET AF_UNIX
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
@@ -111,6 +111,16 @@ UMask=0077
 `--log-heartbeats` 是显式启用的可观测性开关，只输出 heartbeat 摘要字段：轮次、keep38/keep40 步骤是否成功、耗时、失败类别、连续失败数和下一步动作。它不得输出密码、完整用户名、完整 MAC、完整 IP、原始认证包、packet hex、salt、md5a、tail1、tail2 或 session token。JSON 日志也遵守同一脱敏边界。
 
 当设备临时连接其他 Wi-Fi、热点或无法读取 SSID 时，`run` 进入 `waiting_for_target_ssid`，不发送 DrCOM 包，也不记录当前非目标 SSID 名称。切回 `JLU.PC` 后由下一轮低频轮询恢复认证。在线后离开目标 SSID 会停止心跳并清理会话材料，最多执行有界 best-effort logout。
+
+账号或密码错误时，登录拒绝被归类为 `auth_reject`，`run` 进入 `waiting_for_valid_credentials`。该状态不继续高频认证，不退出制造 systemd restart storm，只等待 SIGHUP、`systemctl reload` 或低频配置文件变更检查。日志只提示“检查用户名和密码”，不输出完整账号、密码或服务端原始响应。
+
+长期运行中修改校园网密码时，推荐使用：
+
+```bash
+sudo jludrip setup --update-credentials --reload-service
+```
+
+该命令只更新 username/password，保留已验证的接口、SSID、profile 和重连参数；配置通过同目录临时文件以 `0600` 权限写入后原子 rename。reload 通过 `systemctl reload jludrip.service`/SIGHUP 完成，不把密码放入命令行、环境变量或 unit。
 
 安装脚本是管理员显式执行的部署工具，不属于客户端运行时。它不写入凭据、不覆盖已有配置、不执行 probe，且默认不启动认证。dispatcher 只读取不含凭据的 `/etc/jludrip/interface`，sleep hook 不读取任何配置；两者只调用固定的 `systemctl` 操作。
 

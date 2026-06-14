@@ -189,6 +189,7 @@ hook 同样不接触凭据。若验证发现 NetworkManager 已稳定产生恢�
 | DHCP 地址变化 | `dhcp4-change` 触发重启，旧会话作废 |
 | 系统挂起恢复 | sleep hook `post` 重启服务 |
 | 认证服务器暂时不可达 | 内部指数退避，不退出或紧密轮询 |
+| 账号/密码错误 | 进入 `waiting_for_valid_credentials`，等待配置 reload；不高频重试 |
 | 配置错误/策略拒绝 | 脱敏告警，低频等待；避免重试风暴 |
 
 ## 运维检查
@@ -204,6 +205,22 @@ systemctl show jludrip.service -p NRestarts
 部署验收应覆盖开机、服务重启、Wi-Fi 断开/恢复、DHCP 变化、挂起/恢复和长时间心跳。不得通过记录完整认证包来证明成功。
 
 若启用 `--log-heartbeats` 辅助观察，验收只应查看 `heartbeat ok`、`heartbeat failed`、`reauthenticating reason=heartbeat_failure` 等摘要字段。不要把 journald 中的配置片段、真实账号、完整网络标识或任何原始包内容提交到 issue 或仓库。
+
+如果用户修改了校园网密码，推荐运行：
+
+```bash
+sudo jludrip setup --update-credentials --reload-service
+```
+
+该模式只询问新的 JLU username/password，保留现有 `server`、`interface`、`target_ssid`、`profile`、`reconnect` 等已验证字段。写入配置后会请求 systemd reload，服务收到 SIGHUP 后重新读取配置、清理旧会话并重新认证。高级用户手动编辑配置后也可以运行：
+
+```bash
+sudo systemctl reload jludrip.service
+```
+
+如果新配置非法，服务只输出脱敏的 `config_reload_failed`，不会把密码写入命令行、环境变量、unit 或日志。
+
+长期运行的预期 CPU 占用很低：在线时主要是 `heartbeat_interval` 周期心跳；非目标 SSID、SSID unknown、D-Bus 暂不可用、凭据错误和配置 reload 检查都有明确 sleep/backoff 或 30-60 秒级低频轮询，不应出现 busy-loop。
 
 ## 目标机验证顺序
 

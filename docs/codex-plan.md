@@ -159,3 +159,18 @@
 - 安装脚本新增 `--interactive`，可安装后进入 setup。
 
 下一项工作是在 Pop!_OS 目标机上从干净安装路径验证：安装二进制、连接 JLU.PC、运行 `sudo jludrip setup`、确认 probe/run once、再选择是否启用 systemd。
+
+## 阶段 10：凭据错误、Reload 与 Busy-Loop 防护
+
+状态：**已完成实现，待目标机 systemd reload 实测**。
+
+本阶段强化普通用户长期运行场景：
+
+- 登录拒绝现在明确归类为 `auth_reject`，`probe` 输出失败状态和脱敏错误类别。
+- `run` 遇到账号/密码拒绝后进入 `waiting_for_valid_credentials`，不进入 online，不继续高频认证，也不依赖 systemd 重启。
+- 新增 SIGHUP reload：`systemctl reload jludrip.service` 会让 `run` 重新读取配置，合法时清理旧 session 并重新认证。
+- 新增低频配置文件 mtime/size 检查作为 reload 兜底；等待目标 SSID、网络、凭据和配置 reload 均有 sleep/backoff，避免 busy-loop。
+- `setup --update-credentials` 只更新 username/password，保留已验证字段，并可通过 `--reload-service` 请求服务 reload。
+- systemd unit 新增 `ExecReload=/bin/kill -HUP $MAINPID`，仍不包含 username/password。
+
+下一项工作是在目标机上验证错误密码进入等待状态、`sudo jludrip setup --update-credentials --reload-service` 后恢复认证，以及 journald 中没有敏感字段或高频日志刷屏。

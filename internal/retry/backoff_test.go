@@ -33,7 +33,7 @@ func TestClassify(t *testing.T) {
 	if got := Classify(context.Canceled); got != ClassCanceled {
 		t.Fatalf("canceled class = %s", got)
 	}
-	if got := Classify(&drcomd.LoginRejectedError{Category: drcomd.RejectionCredential}); got != ClassCredential {
+	if got := Classify(&drcomd.LoginRejectedError{Category: drcomd.RejectionCredential}); got != ClassAuthReject {
 		t.Fatalf("credential class = %s", got)
 	}
 	if got := Classify(&drcomd.ProtocolError{Kind: drcomd.ErrorShortPacket}); got != ClassProtocol {

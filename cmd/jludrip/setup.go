@@ -23,6 +23,9 @@ import (
 	"github.com/2kclo3/JLUDrip/internal/netinfo"
 	"github.com/2kclo3/JLUDrip/internal/netstate"
 	"github.com/2kclo3/JLUDrip/internal/netstate/networkmanager"
+	"github.com/2kclo3/JLUDrip/internal/probe"
+	"github.com/2kclo3/JLUDrip/internal/retry"
+	"github.com/2kclo3/JLUDrip/internal/session"
 )
 
 const defaultSetupConfigPath = "/etc/jludrip/config.toml"
@@ -39,6 +42,8 @@ type setupSystemManager interface {
 	ChownConfig(path, userName, groupName string) error
 	DaemonReload() error
 	EnableNow() error
+	ServiceActive() bool
+	ReloadService() error
 	BinaryExists(path string) bool
 }
 
@@ -56,13 +61,15 @@ var (
 )
 
 type setupOptions struct {
-	ConfigPath    string
-	NoProbe       bool
-	NoService     bool
-	EnableService bool
-	TargetSSID    string
-	Interface     string
-	Force         bool
+	ConfigPath        string
+	NoProbe           bool
+	NoService         bool
+	EnableService     bool
+	TargetSSID        string
+	Interface         string
+	Force             bool
+	UpdateCredentials bool
+	ReloadService     bool
 }
 
 type setupPlan struct {
@@ -83,6 +90,8 @@ func runSetup(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	set.StringVar(&options.TargetSSID, "target-ssid", config.DefaultTargetSSID, "target campus Wi-Fi SSID")
 	set.StringVar(&options.Interface, "interface", "", "explicit Wi-Fi interface")
 	set.BoolVar(&options.Force, "force", false, "overwrite an existing config after confirmation bypass")
+	set.BoolVar(&options.UpdateCredentials, "update-credentials", false, "update only username and password in an existing config")
+	set.BoolVar(&options.ReloadService, "reload-service", false, "reload the running systemd service after updating credentials")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
@@ -91,6 +100,9 @@ func runSetup(ctx context.Context, args []string, stdin io.Reader, stdout, stder
 	}
 	if options.NoService && options.EnableService {
 		return errors.New("--no-service and --enable-service cannot be combined")
+	}
+	if options.UpdateCredentials && options.EnableService {
+		return errors.New("--update-credentials and --enable-service cannot be combined")
 	}
 	if err := validateSetupTargetSSID(options.TargetSSID); err != nil {
 		return err
@@ -120,6 +132,9 @@ type setupRunner struct {
 func (r setupRunner) run(ctx context.Context, options setupOptions) error {
 	fmt.Fprintln(r.stdout, "JLUDrip setup")
 	fmt.Fprintln(r.stdout)
+	if options.UpdateCredentials {
+		return r.updateCredentials(ctx, options)
+	}
 	plan, err := r.detect(ctx, options)
 	if err != nil {
 		return err
@@ -197,10 +212,20 @@ func (r setupRunner) run(ctx context.Context, options setupOptions) error {
 		}
 		if runProbe {
 			if err := r.validator.ProbeFull(ctx, options.ConfigPath); err != nil {
+				if isAuthenticationRejected(err) {
+					fmt.Fprintln(r.stdout, "Authentication failed. Please check your JLU username and password.")
+					fmt.Fprintln(r.stdout, "Config was written, but validation failed. You can rerun setup to update credentials.")
+					return errors.New("authentication failed during controlled validation")
+				}
 				return err
 			}
 			fmt.Fprintln(r.stdout, "Running controlled probe ... ok")
 			if err := r.validator.RunOnce(ctx, options.ConfigPath); err != nil {
+				if isAuthenticationRejected(err) {
+					fmt.Fprintln(r.stdout, "Authentication failed. Please check your JLU username and password.")
+					fmt.Fprintln(r.stdout, "Config was written, but validation failed. You can rerun setup to update credentials.")
+					return errors.New("authentication failed during run once")
+				}
 				return err
 			}
 			fmt.Fprintln(r.stdout, "Running once ... ok")
@@ -267,6 +292,83 @@ func (r setupRunner) detect(ctx context.Context, options setupOptions) (setupPla
 		return setupPlan{}, err
 	}
 	return candidates[index], nil
+}
+
+func (r setupRunner) updateCredentials(ctx context.Context, options setupOptions) error {
+	_ = ctx
+	cfg, err := config.Load(options.ConfigPath)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(r.stdout, "Updating credentials in: %s\n", options.ConfigPath)
+	username, err := r.askLine("JLU username: ")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(username) == "" {
+		return errors.New("JLU username must not be empty")
+	}
+	password, err := r.askPassword("JLU password: ")
+	if err != nil {
+		return err
+	}
+	if password == "" {
+		return errors.New("JLU password must not be empty")
+	}
+	cfg.Username = strings.TrimSpace(username)
+	cfg.Password = password
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := writeSetupConfig(options.ConfigPath, cfg); err != nil {
+		return err
+	}
+	if err := r.setConfigOwner(options.ConfigPath); err != nil {
+		return err
+	}
+	fmt.Fprintln(r.stdout, "Writing config ... ok")
+	if err := r.validator.CheckConfig(options.ConfigPath); err != nil {
+		return err
+	}
+	fmt.Fprintln(r.stdout, "Checking config ... ok")
+	if options.NoService {
+		fmt.Fprintln(r.stdout, "Credentials updated.")
+		return nil
+	}
+	reload := options.ReloadService
+	if !reload && r.system != nil && r.system.ServiceActive() {
+		reload, err = r.askYesNo("Reload running JLUDrip service now? [Y/n]: ", true)
+		if err != nil {
+			return err
+		}
+	}
+	if reload {
+		if r.system == nil {
+			return errors.New("systemd integration is unavailable")
+		}
+		if err := r.system.ReloadService(); err != nil {
+			return err
+		}
+		fmt.Fprintln(r.stdout, "Service reload requested ... ok")
+	}
+	fmt.Fprintln(r.stdout, "Credentials updated.")
+	return nil
+}
+
+func isAuthenticationRejected(err error) bool {
+	var probeErr *probe.Error
+	if errors.As(err, &probeErr) {
+		return isCredentialClass(probeErr.Class)
+	}
+	var sessionErr *session.Error
+	if errors.As(err, &sessionErr) {
+		return isCredentialClass(sessionErr.Class)
+	}
+	return false
+}
+
+func isCredentialClass(class retry.Class) bool {
+	return class == retry.ClassAuthReject || class == retry.ClassCredential || class == retry.ClassPolicy
 }
 
 func (r setupRunner) planForInterface(ctx context.Context, iface, targetSSID string) (setupPlan, error) {
@@ -407,11 +509,18 @@ func writeSetupConfig(path string, cfg config.Config) error {
 	if err := encoder.Encode(cfg); err != nil {
 		return fmt.Errorf("encode generated config: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	file, err := os.CreateTemp(dir, ".config.toml.tmp-*")
 	if err != nil {
+		return err
+	}
+	tmp := file.Name()
+	defer os.Remove(tmp)
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
 		return err
 	}
 	if _, err := file.Write(buffer.Bytes()); err != nil {
@@ -419,6 +528,9 @@ func writeSetupConfig(path string, cfg config.Config) error {
 		return err
 	}
 	if err := file.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
 		return err
 	}
 	return os.Chmod(path, 0o600)
@@ -538,6 +650,14 @@ func (realSetupSystem) EnableNow() error {
 	return fixedCommand("systemctl", "enable", "--now", "jludrip.service")
 }
 
+func (realSetupSystem) ServiceActive() bool {
+	return fixedCommand("systemctl", "is-active", "--quiet", "jludrip.service") == nil
+}
+
+func (realSetupSystem) ReloadService() error {
+	return fixedCommand("systemctl", "reload", "jludrip.service")
+}
+
 func (realSetupSystem) BinaryExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
@@ -560,6 +680,7 @@ Type=simple
 User=jludrip
 Group=jludrip
 ExecStart=/usr/local/bin/jludrip run --config /etc/jludrip/config.toml
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=5s
 TimeoutStopSec=8s

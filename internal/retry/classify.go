@@ -12,6 +12,7 @@ type Class string
 
 const (
 	ClassCanceled   Class = "canceled"
+	ClassAuthReject Class = "auth_reject"
 	ClassCredential Class = "credential"
 	ClassPolicy     Class = "policy"
 	ClassTransient  Class = "transient"
@@ -33,7 +34,7 @@ func Classify(err error) Class {
 	if errors.As(err, &rejected) {
 		switch rejected.Category {
 		case drcomd.RejectionCredential:
-			return ClassCredential
+			return ClassAuthReject
 		case drcomd.RejectionTransient:
 			return ClassTransient
 		default:

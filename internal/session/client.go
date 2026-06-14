@@ -154,7 +154,11 @@ func (c *Client) Run(ctx context.Context) error {
 		c.material.clear()
 		if err := c.authenticate(ctx); err != nil {
 			class := retry.Classify(err)
-			if class == retry.ClassCredential || class == retry.ClassPolicy || class == retry.ClassInternal {
+			if class == retry.ClassAuthReject || class == retry.ClassCredential || class == retry.ClassPolicy || class == retry.ClassInternal {
+				if class == retry.ClassAuthReject || class == retry.ClassCredential || class == retry.ClassPolicy {
+					c.config.Logger.Info("login rejected", "error_class", class, "next_action", "wait_for_valid_credentials")
+					c.transition(StateWaitingForValidCredentials)
+				}
 				runErr = &Error{Class: class, Err: err}
 				break
 			}
