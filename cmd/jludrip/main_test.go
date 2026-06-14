@@ -77,6 +77,46 @@ func TestRunOnceCompletesHeartbeatAndLogout(t *testing.T) {
 		t.Fatalf("stats = %+v", stats)
 	}
 	assertRunLogRedacted(t, stdout.String())
+	if strings.Contains(stdout.String(), "heartbeat ok") {
+		t.Fatalf("heartbeat summaries should be opt-in: %s", stdout.String())
+	}
+}
+
+func TestRunOnceLogHeartbeats(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
+	server, path := runTestConfig(t, sessiontest.NormalScenario())
+	var stdout, stderr bytes.Buffer
+	if err := runWithContext(context.Background(), []string{"run", "--config", path, "--once", "--log-heartbeats"}, &stdout, &stderr); err != nil {
+		t.Fatalf("run --once --log-heartbeats: %v", err)
+	}
+	if stats := server.Stats(); stats.SuccessfulRounds != 1 || stats.Logouts != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	output := stdout.String()
+	for _, required := range []string{"heartbeat ok", "round=1", "keep38=ok", "keep40_extra=ok", "keep40_type1=ok", "keep40_type3=ok", "duration_ms="} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("heartbeat log missing %q: %s", required, output)
+		}
+	}
+	assertRunLogRedacted(t, output)
+	assertHeartbeatLogRedacted(t, output)
+}
+
+func TestRunJSONLogHeartbeats(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
+	_, path := runTestConfig(t, sessiontest.NormalScenario())
+	var stdout, stderr bytes.Buffer
+	if err := runWithContext(context.Background(), []string{"run", "--config", path, "--once", "--json-log", "--log-heartbeats"}, &stdout, &stderr); err != nil {
+		t.Fatalf("run json heartbeat: %v", err)
+	}
+	output := stdout.String()
+	for _, required := range []string{`"msg":"heartbeat ok"`, `"round":1`, `"keep38":"ok"`, `"keep40_extra":"ok"`, `"keep40_type1":"ok"`, `"keep40_type3":"ok"`, `"duration_ms":`} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("json heartbeat log missing %q: %s", required, output)
+		}
+	}
+	assertRunLogRedacted(t, output)
+	assertHeartbeatLogRedacted(t, output)
 }
 
 func TestInspectNetLabelsAddressesAsRedacted(t *testing.T) {
@@ -158,7 +198,7 @@ func TestRunWaitsOnNonTargetSSIDWithoutSendingPackets(t *testing.T) {
 	if !strings.Contains(output, "waiting_for_target_ssid") {
 		t.Fatalf("missing waiting state log: %s", output)
 	}
-	if strings.Contains(output, "PrivateNetwork") {
+	if strings.Contains(output, "PrivateNetwork") || strings.Contains(output, "heartbeat ok") || strings.Contains(output, "heartbeat failed") {
 		t.Fatalf("log exposed non-target SSID: %s", output)
 	}
 }
@@ -352,6 +392,19 @@ func assertRunLogRedacted(t *testing.T, output string) {
 	for _, forbidden := range []string{"synthetic_user", "synthetic-secret", "02:00:00:00:00:01", "127.0.0.1"} {
 		if strings.Contains(output, forbidden) {
 			t.Fatalf("run log contains %q: %s", forbidden, output)
+		}
+	}
+}
+
+func assertHeartbeatLogRedacted(t *testing.T, output string) {
+	t.Helper()
+	lower := strings.ToLower(output)
+	for _, forbidden := range []string{
+		"salt", "md5a", "tail1", "tail2", "raw packet", "raw_packet",
+		"packet hex", "packet_hex", "privateNetwork",
+	} {
+		if strings.Contains(lower, strings.ToLower(forbidden)) {
+			t.Fatalf("heartbeat log contains %q: %s", forbidden, output)
 		}
 	}
 }

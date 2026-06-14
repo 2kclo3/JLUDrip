@@ -105,7 +105,9 @@ UMask=0077
 
 ## Run 与部署边界
 
-`run` 是前台长期模式，不 daemonize、不写 PID 文件、不执行 shell，也不读取配置之外的用户文件。日志只包含状态、错误分类、退避时长、接口名、公开目标 SSID 和明确标注为 redacted 的网络标识。SIGINT/SIGTERM 触发 context 取消和有界 best-effort logout。
+`run` 是前台长期模式，不 daemonize、不写 PID 文件、不执行 shell，也不读取配置之外的用户文件。默认日志只包含状态、错误分类、退避时长、接口名、公开目标 SSID 和明确标注为 redacted 的网络标识。SIGINT/SIGTERM 触发 context 取消和有界 best-effort logout。
+
+`--log-heartbeats` 是显式启用的可观测性开关，只输出 heartbeat 摘要字段：轮次、keep38/keep40 步骤是否成功、耗时、失败类别、连续失败数和下一步动作。它不得输出密码、完整用户名、完整 MAC、完整 IP、原始认证包、packet hex、salt、md5a、tail1、tail2 或 session token。JSON 日志也遵守同一脱敏边界。
 
 当设备临时连接其他 Wi-Fi、热点或无法读取 SSID 时，`run` 进入 `waiting_for_target_ssid`，不发送 DrCOM 包，也不记录当前非目标 SSID 名称。切回 `JLU.PC` 后由下一轮低频轮询恢复认证。在线后离开目标 SSID 会停止心跳并清理会话材料，最多执行有界 best-effort logout。
 

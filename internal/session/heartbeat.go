@@ -10,12 +10,23 @@ import (
 	"github.com/2kclo3/JLUDrip/internal/transport"
 )
 
+type heartbeatResult struct {
+	Round             int
+	Duration          time.Duration
+	Keep38            string
+	Keep40Extra       string
+	Keep40ExtraLogged bool
+	Keep40Type1       string
+	Keep40Type3       string
+}
+
 func (c *Client) heartbeatLoop(ctx context.Context) error {
 	failures := 0
 	for {
-		err := c.heartbeatRound(ctx)
+		result, err := c.heartbeatRound(ctx)
 		if err == nil {
 			failures = 0
+			c.logHeartbeatOK(result)
 			if c.config.MaxHeartbeatRounds > 0 && c.material.heartbeatRounds >= c.config.MaxHeartbeatRounds {
 				return nil
 			}
@@ -24,10 +35,13 @@ func (c *Client) heartbeatLoop(ctx context.Context) error {
 				return err
 			}
 			failures++
-			c.config.Logger.Info("heartbeat failed", "class", retry.Classify(err), "consecutive_failures", failures)
+			round := c.material.heartbeatRounds + 1
 			if failures >= c.config.HeartbeatFailureThreshold {
+				c.logHeartbeatFailed(round, err, failures, "reauthenticate")
+				c.logHeartbeatThreshold(failures)
 				return err
 			}
+			c.logHeartbeatFailed(round, err, failures, "retry")
 		}
 
 		timer := time.NewTimer(c.config.HeartbeatInterval)
@@ -40,32 +54,46 @@ func (c *Client) heartbeatLoop(ctx context.Context) error {
 	}
 }
 
-func (c *Client) heartbeatRound(ctx context.Context) error {
+func (c *Client) heartbeatRound(ctx context.Context) (heartbeatResult, error) {
+	result := heartbeatResult{
+		Round:       c.material.heartbeatRounds + 1,
+		Keep38:      "pending",
+		Keep40Type1: "pending",
+		Keep40Type3: "pending",
+	}
+	start := time.Now()
 	randomBytes, err := c.randomPair()
 	if err != nil {
-		return err
+		return result, err
 	}
 	responsePacket, err := c.exchangeExpected(ctx, drcomd.BuildKeep38Request(c.material.md5a, c.material.tail1, randomBytes), func(response []byte) bool {
 		return len(response) > 0 && response[0] == 0x07 && (len(response) < 3 || response[2] != 0x28)
 	})
 	if err != nil {
-		return err
+		return result, err
 	}
 	keep38, err := drcomd.ParseKeep38Response(responsePacket)
 	if err != nil {
-		return err
+		return result, err
 	}
+	result.Keep38 = "ok"
 	c.material.keepAliveVersion = keep38.KeepAliveVersion
 
 	if c.config.SendKeep40Extra && c.material.heartbeatRounds%10 == 0 {
-		if err := c.keep40Extra(ctx); err != nil && !transport.IsTimeout(err) && !errors.Is(err, context.DeadlineExceeded) {
-			return err
+		result.Keep40ExtraLogged = true
+		if err := c.keep40Extra(ctx); err != nil {
+			if !transport.IsTimeout(err) && !errors.Is(err, context.DeadlineExceeded) {
+				return result, err
+			}
+			result.Keep40Extra = "timeout_ignored"
+		} else {
+			result.Keep40Extra = "ok"
 		}
 	}
 
 	randomBytes, err = c.randomPair()
 	if err != nil {
-		return err
+		return result, err
 	}
 	type1Packet := drcomd.BuildKeep40Type1Request(
 		c.material.sequence,
@@ -78,17 +106,18 @@ func (c *Client) heartbeatRound(ctx context.Context) error {
 		return len(response) > 0 && response[0] == 0x07 && (len(response) < 6 || response[5] == 0x02)
 	})
 	if err != nil {
-		return err
+		return result, err
 	}
 	type1, err := drcomd.ParseKeep40Type1Response(responsePacket)
 	if err != nil {
-		return err
+		return result, err
 	}
+	result.Keep40Type1 = "ok"
 	c.material.tail2 = type1.Tail
 
 	randomBytes, err = c.randomPair()
 	if err != nil {
-		return err
+		return result, err
 	}
 	type3Packet := drcomd.BuildKeep40Type3Request(
 		c.material.sequence,
@@ -102,13 +131,16 @@ func (c *Client) heartbeatRound(ctx context.Context) error {
 		return len(response) > 0 && response[0] == 0x07 && (len(response) < 6 || response[5] == 0x04)
 	})
 	if err != nil {
-		return err
+		return result, err
 	}
 	if _, err := drcomd.ParseKeep40Type3Response(responsePacket); err != nil {
-		return err
+		return result, err
 	}
+	result.Keep40Type3 = "ok"
 	c.material.heartbeatRounds++
-	return nil
+	result.Round = c.material.heartbeatRounds
+	result.Duration = time.Since(start)
+	return result, nil
 }
 
 func (c *Client) keep40Extra(ctx context.Context) error {
@@ -131,4 +163,53 @@ func (c *Client) keep40Extra(ctx context.Context) error {
 		return &drcomd.ProtocolError{Operation: "keep40 extra", Kind: drcomd.ErrorUnexpectedType, Type: response[0]}
 	}
 	return nil
+}
+
+func (c *Client) logHeartbeatOK(result heartbeatResult) {
+	if !c.config.LogHeartbeats {
+		return
+	}
+	args := []any{
+		"round", result.Round,
+		"keep38", result.Keep38,
+	}
+	if result.Keep40ExtraLogged {
+		args = append(args, "keep40_extra", result.Keep40Extra)
+	}
+	args = append(args,
+		"keep40_type1", result.Keep40Type1,
+		"keep40_type3", result.Keep40Type3,
+		"duration_ms", result.Duration.Milliseconds(),
+	)
+	c.config.Logger.Info("heartbeat ok", args...)
+}
+
+func (c *Client) logHeartbeatFailed(round int, err error, failures int, nextAction string) {
+	if !c.config.LogHeartbeats {
+		return
+	}
+	c.config.Logger.Info("heartbeat failed",
+		"round", round,
+		"error_class", heartbeatErrorClass(err),
+		"consecutive_failures", failures,
+		"next_action", nextAction,
+	)
+}
+
+func (c *Client) logHeartbeatThreshold(failures int) {
+	if !c.config.LogHeartbeats {
+		return
+	}
+	c.config.Logger.Info("heartbeat failure threshold reached; reauthenticating",
+		"consecutive_failures", failures,
+		"reason", "heartbeat_failure",
+	)
+	c.config.Logger.Info("reauthenticating", "reason", "heartbeat_failure")
+}
+
+func heartbeatErrorClass(err error) string {
+	if transport.IsTimeout(err) || errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	return string(retry.Classify(err))
 }

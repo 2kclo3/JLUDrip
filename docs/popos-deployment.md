@@ -72,6 +72,15 @@ target_ssid = "JLU.PC"
 
 当目标机连接家庭 Wi-Fi、手机热点或其他非目标网络时，服务会停留在等待目标 SSID 状态，不发送 DrCOM 认证包，也不会把非目标 SSID 名称写入日志。
 
+需要观察长期心跳时，可前台临时运行：
+
+```bash
+sudo -u jludrip /usr/local/bin/jludrip run --config /etc/jludrip/config.toml --log-heartbeats
+sudo -u jludrip /usr/local/bin/jludrip run --config /etc/jludrip/config.toml --json-log --log-heartbeats
+```
+
+该日志只表示每轮 heartbeat 的脱敏摘要，不包含原始认证材料。若要长期在 systemd 中开启，可在 drop-in 中追加 `--log-heartbeats`，但默认 unit 保持较安静。
+
 卸载会保留 `/etc/jludrip`：
 
 ```bash
@@ -181,6 +190,8 @@ systemctl show jludrip.service -p NRestarts
 ```
 
 部署验收应覆盖开机、服务重启、Wi-Fi 断开/恢复、DHCP 变化、挂起/恢复和长时间心跳。不得通过记录完整认证包来证明成功。
+
+若启用 `--log-heartbeats` 辅助观察，验收只应查看 `heartbeat ok`、`heartbeat failed`、`reauthenticating reason=heartbeat_failure` 等摘要字段。不要把 journald 中的配置片段、真实账号、完整网络标识或任何原始包内容提交到 issue 或仓库。
 
 ## 目标机验证顺序
 

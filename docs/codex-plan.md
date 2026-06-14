@@ -127,3 +127,18 @@
 - NetworkManager dispatcher 仍只做服务重启触发，不能替代 run 内部 SSID 自检。
 
 下一项工作是在目标机上验证：JLU.PC 下正常认证；切到其他 Wi-Fi 后无认证请求且日志不泄露 SSID；切回 JLU.PC 后自动恢复。
+
+## 阶段 8：脱敏 Heartbeat 可观测性
+
+状态：**已完成实现，待目标机长期观察**。
+
+本阶段补充长期运行诊断能力，但默认保持安静：
+
+- 新增 `jludrip run --log-heartbeats`，显式开启每轮 heartbeat 摘要。
+- JSON 模式可组合 `--json-log --log-heartbeats`，字段稳定且仍然脱敏。
+- 成功日志仅包含 round、keep38/keep40 步骤状态和 duration_ms。
+- 失败日志仅包含 error_class、consecutive_failures 和 next_action；达到阈值时记录 `reauthenticating reason=heartbeat_failure`。
+- SSID 不匹配或未知时不输出 heartbeat ok/failed，也不发送认证包。
+- 自动测试覆盖成功、连续轮次、失败重试、阈值重认证、JSON 字段和敏感字段缺失。
+
+下一项工作是在已验证目标机上短时开启 `--log-heartbeats`，确认 journald 中可以观察到心跳持续成功，同时检查日志量和脱敏表现。

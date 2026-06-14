@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ func (r repeatingReader) Read(buffer []byte) (int, error) {
 	return len(buffer), nil
 }
 
-func newTestClient(t *testing.T, scenario sessiontest.Scenario, logBuffer *bytes.Buffer) (*Client, *sessiontest.FakeServer) {
+func newTestClient(t *testing.T, scenario sessiontest.Scenario, logWriter io.Writer) (*Client, *sessiontest.FakeServer) {
 	t.Helper()
 	server, err := sessiontest.NewFakeServer(scenario)
 	if err != nil {
@@ -47,8 +48,8 @@ func newTestClient(t *testing.T, scenario sessiontest.Scenario, logBuffer *bytes
 		t.Fatal(err)
 	}
 	var logger Logger = discardLogger{}
-	if logBuffer != nil {
-		logger = securelog.New(logBuffer, slog.LevelInfo)
+	if logWriter != nil {
+		logger = securelog.New(logWriter, slog.LevelInfo)
 	}
 	client, err := New(clientTransport, Config{
 		Profile:                   drcomd.DefaultUnverifiedProfile(),

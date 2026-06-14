@@ -36,6 +36,7 @@ type Config struct {
 	ExchangeTimeout           time.Duration
 	LogoutTimeout             time.Duration
 	SendKeep40Extra           bool
+	LogHeartbeats             bool
 	MaxHeartbeatRounds        int
 	Backoff                   *retry.Backoff
 	Random                    io.Reader

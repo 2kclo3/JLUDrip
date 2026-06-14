@@ -11,7 +11,7 @@ jludrip --version
 jludrip check-config --config <path>
 jludrip inspect-net --config <path>
 jludrip probe --config <path> --confirm-real-network [options]
-jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log]
+jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log] [--log-heartbeats]
 ```
 
 `probe` is a bounded, one-shot field-validation tool. For a non-localhost server it refuses to run unless `--confirm-real-network` is present. It also checks `target_ssid` by default and refuses to send packets unless the configured interface is currently connected to that SSID. It only contacts the configured `server:port`, uses one configured profile, never scans or rotates MAC/IP values, and never starts a long-running heartbeat loop.
@@ -51,6 +51,15 @@ jludrip run --config /etc/jludrip/config.toml
 `run` handles SIGINT/SIGTERM, bounded logout, heartbeat failure reconstruction, and exponential reconnect backoff. It does not daemonize or write a PID file.
 
 `run` also enforces `target_ssid = "JLU.PC"` before every authentication attempt. When the host is connected to another Wi-Fi or the current SSID cannot be confirmed, it enters `waiting_for_target_ssid`, sends no DrCOM authentication packets, and does not log the non-target SSID name. Switching back to JLU.PC causes the next polling cycle to authenticate automatically.
+
+Heartbeat summary logs are opt-in:
+
+```bash
+jludrip run --config /etc/jludrip/config.toml --log-heartbeats
+jludrip run --config /etc/jludrip/config.toml --json-log --log-heartbeats
+```
+
+They record only redacted operational status, for example `heartbeat ok round=3 keep38=ok keep40_type1=ok keep40_type3=ok duration_ms=12`, or `heartbeat failed round=4 error_class=timeout consecutive_failures=1 next_action=retry`. They do not include credentials, full network identifiers, raw packets, salt, md5a, or tail values.
 
 Keep passwords only in a configuration file with mode `0600`. Do not place them in command arguments, logs, environment variables, or systemd units. See [`configs/config.example.toml`](configs/config.example.toml).
 

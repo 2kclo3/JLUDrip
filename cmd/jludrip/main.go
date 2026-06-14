@@ -79,6 +79,7 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	once := set.Bool("once", false, "exit after one successful heartbeat round and best-effort logout")
 	maxRuntime := set.Duration("max-runtime", 0, "optional total runtime limit")
 	jsonLog := set.Bool("json-log", false, "write structured JSON logs")
+	logHeartbeats := set.Bool("log-heartbeats", false, "write redacted heartbeat summary logs")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
@@ -120,9 +121,14 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	}
 
 	lastSSIDLog := time.Time{}
+	pendingReauthReason := ""
 	for {
-		client, err := buildSessionClient(ctx, cfg, profile, backoff, logger, *once)
+		client, err := buildSessionClient(ctx, cfg, profile, backoff, logger, *once, *logHeartbeats)
 		if err == nil {
+			if pendingReauthReason != "" {
+				logger.Info("reauthenticating", "reason", pendingReauthReason)
+				pendingReauthReason = ""
+			}
 			sessionCtx, cancelSession := context.WithCancel(ctx)
 			var ssidLost atomic.Bool
 			stopMonitor := startTargetSSIDMonitor(sessionCtx, cfg.Interface, cfg.TargetSSID, logger, cancelSession, &ssidLost)
@@ -130,6 +136,7 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 			cancelSession()
 			stopMonitor()
 			if ssidLost.Load() {
+				pendingReauthReason = "target_ssid_restored"
 				if !waitForRunRetry(ctx, runSSIDPollDelay) {
 					return nil
 				}
@@ -173,6 +180,7 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 			if !waitForRunRetry(ctx, runSSIDPollDelay) {
 				return nil
 			}
+			pendingReauthReason = "target_ssid_restored"
 			continue
 		}
 		delay := backoff.Next()
@@ -180,6 +188,7 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		if !waitForRunRetry(ctx, delay) {
 			return nil
 		}
+		pendingReauthReason = "network_restored"
 	}
 }
 
@@ -258,7 +267,7 @@ var (
 	errTargetSSIDUnknown    = errors.New("current Wi-Fi SSID could not be confirmed")
 )
 
-func buildSessionClient(ctx context.Context, cfg config.Config, profile drcomd.Profile, backoff *retry.Backoff, logger session.Logger, once bool) (*session.Client, error) {
+func buildSessionClient(ctx context.Context, cfg config.Config, profile drcomd.Profile, backoff *retry.Backoff, logger session.Logger, once bool, logHeartbeats bool) (*session.Client, error) {
 	info, err := netinfo.Inspect(cfg.Interface)
 	if err != nil || !info.Up() {
 		return nil, errors.New("configured interface is unavailable")
@@ -322,6 +331,7 @@ func buildSessionClient(ctx context.Context, cfg config.Config, profile drcomd.P
 		ExchangeTimeout:           3 * time.Second,
 		LogoutTimeout:             3 * time.Second,
 		SendKeep40Extra:           true,
+		LogHeartbeats:             logHeartbeats,
 		MaxHeartbeatRounds:        maxHeartbeatRounds,
 		Backoff:                   backoff,
 		Logger:                    logger,
@@ -557,5 +567,5 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  jludrip check-config --config <path>")
 	fmt.Fprintln(w, "  jludrip inspect-net --config <path>")
 	fmt.Fprintln(w, "  jludrip probe --config <path> --confirm-real-network [--stage challenge|login|heartbeat|logout|full] [--skip-ssid-check]")
-	fmt.Fprintln(w, "  jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log]")
+	fmt.Fprintln(w, "  jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log] [--log-heartbeats]")
 }

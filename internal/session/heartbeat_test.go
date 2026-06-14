@@ -1,12 +1,32 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/2kclo3/JLUDrip/internal/session/sessiontest"
 )
+
+type safeLogBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *safeLogBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(data)
+}
+
+func (b *safeLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
 
 func TestHeartbeatFailuresRebuildSession(t *testing.T) {
 	client, server := newTestClient(t, sessiontest.HeartbeatFailures(1, 2), nil)
@@ -26,6 +46,76 @@ func TestHeartbeatFailuresRebuildSession(t *testing.T) {
 		t.Fatalf("expected login challenges plus logout challenge: %+v", server.Stats())
 	}
 	assertServerClean(t, server)
+}
+
+func TestHeartbeatLogMultipleRounds(t *testing.T) {
+	var logs safeLogBuffer
+	client, server := newTestClient(t, sessiontest.NormalScenario(), &logs)
+	client.config.LogHeartbeats = true
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := runClient(t, client, ctx)
+	waitFor(t, func() bool { return strings.Contains(logs.String(), "round=2") }, "two heartbeat logs")
+	cancel()
+	if err := waitRun(t, done); err != nil {
+		t.Fatal(err)
+	}
+	output := logs.String()
+	for _, required := range []string{"heartbeat ok", "round=1", "round=2", "keep38=ok", "keep40_type1=ok", "keep40_type3=ok", "duration_ms="} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("heartbeat log missing %q: %s", required, output)
+		}
+	}
+	assertSessionHeartbeatLogRedacted(t, output)
+}
+
+func TestHeartbeatFailureLogRetry(t *testing.T) {
+	var logs safeLogBuffer
+	client, server := newTestClient(t, sessiontest.HeartbeatFailures(1, 1), &logs)
+	client.config.LogHeartbeats = true
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := runClient(t, client, ctx)
+	waitFor(t, func() bool {
+		return strings.Contains(logs.String(), "heartbeat failed") && server.Stats().SuccessfulRounds >= 2
+	}, "heartbeat failure retry log")
+	cancel()
+	if err := waitRun(t, done); err != nil {
+		t.Fatal(err)
+	}
+	output := logs.String()
+	for _, required := range []string{"heartbeat failed", "round=2", "error_class=timeout", "consecutive_failures=1", "next_action=retry"} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("heartbeat failure log missing %q: %s", required, output)
+		}
+	}
+	assertSessionHeartbeatLogRedacted(t, output)
+}
+
+func TestHeartbeatFailureThresholdLogsReauthentication(t *testing.T) {
+	var logs safeLogBuffer
+	client, server := newTestClient(t, sessiontest.HeartbeatFailures(0, 2), &logs)
+	client.config.LogHeartbeats = true
+	defer server.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := runClient(t, client, ctx)
+	waitFor(t, func() bool {
+		output := logs.String()
+		return strings.Contains(output, "heartbeat failure threshold reached; reauthenticating") &&
+			strings.Contains(output, "reauthenticating") &&
+			client.Generation() >= 2
+	}, "heartbeat threshold reauthentication")
+	cancel()
+	if err := waitRun(t, done); err != nil {
+		t.Fatal(err)
+	}
+	output := logs.String()
+	for _, required := range []string{"consecutive_failures=2", "next_action=reauthenticate", "reason=heartbeat_failure"} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("threshold log missing %q: %s", required, output)
+		}
+	}
+	assertSessionHeartbeatLogRedacted(t, output)
 }
 
 func waitForState(t *testing.T, client *Client, wanted State) {
@@ -75,4 +165,17 @@ func TestIgnoredKeep40ExtraStillMaintainsOnline(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertServerClean(t, server)
+}
+
+func assertSessionHeartbeatLogRedacted(t *testing.T, output string) {
+	t.Helper()
+	lower := strings.ToLower(output)
+	for _, forbidden := range []string{
+		"synthetic_user", "synthetic-secret", "02:00:00:00:00:01", "192.0.2.10",
+		"salt", "md5a", "tail1", "tail2", "raw packet", "raw_packet", "packet hex", "packet_hex",
+	} {
+		if strings.Contains(lower, strings.ToLower(forbidden)) {
+			t.Fatalf("session heartbeat log contains %q: %s", forbidden, output)
+		}
+	}
 }
