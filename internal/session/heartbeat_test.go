@@ -52,16 +52,17 @@ func TestHeartbeatLogMultipleRounds(t *testing.T) {
 	var logs safeLogBuffer
 	client, server := newTestClient(t, sessiontest.NormalScenario(), &logs)
 	client.config.LogHeartbeats = true
+	client.config.HeartbeatLogEvery = 1
 	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := runClient(t, client, ctx)
-	waitFor(t, func() bool { return strings.Contains(logs.String(), "round=2") }, "two heartbeat logs")
+	waitFor(t, func() bool { return strings.Contains(logs.String(), "round=2") }, "two heartbeat summaries")
 	cancel()
 	if err := waitRun(t, done); err != nil {
 		t.Fatal(err)
 	}
 	output := logs.String()
-	for _, required := range []string{"heartbeat ok", "round=1", "round=2", "keep38=ok", "keep40_type1=ok", "keep40_type3=ok", "duration_ms="} {
+	for _, required := range []string{"heartbeat summary", "round=1", "round=2", "successful=2", "failed=0", "keep40_extra_count=1", "last_duration_ms=", "summary_interval=1"} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("heartbeat log missing %q: %s", required, output)
 		}
@@ -69,10 +70,31 @@ func TestHeartbeatLogMultipleRounds(t *testing.T) {
 	assertSessionHeartbeatLogRedacted(t, output)
 }
 
+func TestHeartbeatDefaultSummaryEvery100Rounds(t *testing.T) {
+	var logs safeLogBuffer
+	client, server := newTestClient(t, sessiontest.NormalScenario(), &logs)
+	client.config.LogHeartbeats = true
+	client.config.HeartbeatInterval = time.Millisecond
+	client.config.MaxHeartbeatRounds = 100
+	defer server.Close()
+	if err := client.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	output := logs.String()
+	for _, required := range []string{"heartbeat summary", "round=100", "successful=100", "failed=0", "keep40_extra_count=10", "summary_interval=100"} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("heartbeat summary missing %q: %s", required, output)
+		}
+	}
+	if strings.Contains(output, "round=99") || strings.Count(output, "heartbeat summary") != 1 {
+		t.Fatalf("unexpected summary cadence: %s", output)
+	}
+	assertSessionHeartbeatLogRedacted(t, output)
+}
+
 func TestHeartbeatFailureLogRetry(t *testing.T) {
 	var logs safeLogBuffer
 	client, server := newTestClient(t, sessiontest.HeartbeatFailures(1, 1), &logs)
-	client.config.LogHeartbeats = true
 	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := runClient(t, client, ctx)
@@ -84,7 +106,7 @@ func TestHeartbeatFailureLogRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	output := logs.String()
-	for _, required := range []string{"heartbeat failed", "round=2", "error_class=timeout", "consecutive_failures=1", "next_action=retry"} {
+	for _, required := range []string{"heartbeat failed", "attempt=2", "successful_round=1", "error_class=timeout", "consecutive_failures=1", "next_action=retry"} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("heartbeat failure log missing %q: %s", required, output)
 		}
@@ -95,7 +117,6 @@ func TestHeartbeatFailureLogRetry(t *testing.T) {
 func TestHeartbeatFailureThresholdLogsReauthentication(t *testing.T) {
 	var logs safeLogBuffer
 	client, server := newTestClient(t, sessiontest.HeartbeatFailures(0, 2), &logs)
-	client.config.LogHeartbeats = true
 	defer server.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := runClient(t, client, ctx)

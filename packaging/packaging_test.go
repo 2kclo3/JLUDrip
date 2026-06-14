@@ -49,6 +49,9 @@ func TestSystemdUnitUsesHardenedForegroundRun(t *testing.T) {
 			t.Fatalf("unit contains forbidden address family setting %q", forbidden)
 		}
 	}
+	if strings.Contains(unit, "--log-heartbeats") || strings.Contains(unit, "--heartbeat-log-every") {
+		t.Fatal("unit enables heartbeat debug logging by default")
+	}
 }
 
 func TestInstallerDoesNotOverwriteOrStartByDefault(t *testing.T) {

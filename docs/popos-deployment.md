@@ -89,9 +89,10 @@ target_ssid = "JLU.PC"
 ```bash
 sudo -u jludrip /usr/local/bin/jludrip run --config /etc/jludrip/config.toml --log-heartbeats
 sudo -u jludrip /usr/local/bin/jludrip run --config /etc/jludrip/config.toml --json-log --log-heartbeats
+sudo -u jludrip /usr/local/bin/jludrip run --config /etc/jludrip/config.toml --log-heartbeats --heartbeat-log-every 1
 ```
 
-该日志只表示每轮 heartbeat 的脱敏摘要，不包含原始认证材料。若要长期在 systemd 中开启，可在 drop-in 中追加 `--log-heartbeats`，但默认 unit 保持较安静。
+默认不打印成功 heartbeat。开启 `--log-heartbeats` 后默认每 100 个成功 heartbeat 写一条脱敏 summary；`--heartbeat-log-every 1` 只建议短时调试使用。失败、连续失败阈值、重认证、配置 reload 和 SSID 状态变化仍会立即记录。默认 unit 不包含 `--log-heartbeats`，长期运行保持安静。
 
 卸载会保留 `/etc/jludrip`：
 
@@ -198,13 +199,17 @@ hook 同样不接触凭据。若验证发现 NetworkManager 已稳定产生恢�
 
 ```bash
 systemctl status jludrip.service
+journalctl -u jludrip.service -f
+journalctl -u jludrip.service --since "1 hour ago"
 journalctl -u jludrip.service --since today
 systemctl show jludrip.service -p NRestarts
 ```
 
+JLUDrip 不写自管理日志文件，也不提供 log file path。systemd 模式下 stdout/stderr 进入 journald，由 journald 负责保留和滚动。不要长期使用 `... | tee -a ~/jludrip.log`，除非你自己配置普通文件的轮转；调试结束后应停止 tee。
+
 部署验收应覆盖开机、服务重启、Wi-Fi 断开/恢复、DHCP 变化、挂起/恢复和长时间心跳。不得通过记录完整认证包来证明成功。
 
-若启用 `--log-heartbeats` 辅助观察，验收只应查看 `heartbeat ok`、`heartbeat failed`、`reauthenticating reason=heartbeat_failure` 等摘要字段。不要把 journald 中的配置片段、真实账号、完整网络标识或任何原始包内容提交到 issue 或仓库。
+若启用 `--log-heartbeats` 辅助观察，验收只应查看 `heartbeat summary`、`heartbeat failed`、`reauthenticating reason=heartbeat_failure` 等摘要字段。不要把 journald 中的配置片段、真实账号、完整网络标识或任何原始包内容提交到 issue 或仓库。
 
 如果用户修改了校园网密码，推荐运行：
 
@@ -220,7 +225,7 @@ sudo systemctl reload jludrip.service
 
 如果新配置非法，服务只输出脱敏的 `config_reload_failed`，不会把密码写入命令行、环境变量、unit 或日志。
 
-长期运行的预期 CPU 占用很低：在线时主要是 `heartbeat_interval` 周期心跳；非目标 SSID、SSID unknown、D-Bus 暂不可用、凭据错误和配置 reload 检查都有明确 sleep/backoff 或 30-60 秒级低频轮询，不应出现 busy-loop。
+长期运行的预期 CPU 占用很低：在线时主要是 `heartbeat_interval` 周期心跳；非目标 SSID、SSID unknown、D-Bus 暂不可用、凭据错误和配置 reload 检查都有明确 sleep/backoff 或 30-60 秒级低频轮询，不应出现 busy-loop。`waiting_for_target_ssid` 当前每 5 秒检查一次，日志仍按 60 秒限频；切回 JLU.PC 后通常在下一轮轮询进入认证。
 
 ## 目标机验证顺序
 

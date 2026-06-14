@@ -11,7 +11,8 @@ import (
 )
 
 type heartbeatResult struct {
-	Round             int
+	Attempt           int
+	SuccessfulRound   int
 	Duration          time.Duration
 	Keep38            string
 	Keep40Extra       string
@@ -35,13 +36,12 @@ func (c *Client) heartbeatLoop(ctx context.Context) error {
 				return err
 			}
 			failures++
-			round := c.material.heartbeatRounds + 1
 			if failures >= c.config.HeartbeatFailureThreshold {
-				c.logHeartbeatFailed(round, err, failures, "reauthenticate")
+				c.logHeartbeatFailed(result, err, failures, "reauthenticate")
 				c.logHeartbeatThreshold(failures)
 				return err
 			}
-			c.logHeartbeatFailed(round, err, failures, "retry")
+			c.logHeartbeatFailed(result, err, failures, "retry")
 		}
 
 		timer := time.NewTimer(c.config.HeartbeatInterval)
@@ -55,11 +55,13 @@ func (c *Client) heartbeatLoop(ctx context.Context) error {
 }
 
 func (c *Client) heartbeatRound(ctx context.Context) (heartbeatResult, error) {
+	c.material.heartbeatAttempts++
 	result := heartbeatResult{
-		Round:       c.material.heartbeatRounds + 1,
-		Keep38:      "pending",
-		Keep40Type1: "pending",
-		Keep40Type3: "pending",
+		Attempt:         c.material.heartbeatAttempts,
+		SuccessfulRound: c.material.heartbeatRounds,
+		Keep38:          "pending",
+		Keep40Type1:     "pending",
+		Keep40Type3:     "pending",
 	}
 	start := time.Now()
 	randomBytes, err := c.randomPair()
@@ -81,6 +83,7 @@ func (c *Client) heartbeatRound(ctx context.Context) (heartbeatResult, error) {
 
 	if c.config.SendKeep40Extra && c.material.heartbeatRounds%10 == 0 {
 		result.Keep40ExtraLogged = true
+		c.material.keep40ExtraCount++
 		if err := c.keep40Extra(ctx); err != nil {
 			if !transport.IsTimeout(err) && !errors.Is(err, context.DeadlineExceeded) {
 				return result, err
@@ -138,7 +141,7 @@ func (c *Client) heartbeatRound(ctx context.Context) (heartbeatResult, error) {
 	}
 	result.Keep40Type3 = "ok"
 	c.material.heartbeatRounds++
-	result.Round = c.material.heartbeatRounds
+	result.SuccessfulRound = c.material.heartbeatRounds
 	result.Duration = time.Since(start)
 	return result, nil
 }
@@ -169,27 +172,25 @@ func (c *Client) logHeartbeatOK(result heartbeatResult) {
 	if !c.config.LogHeartbeats {
 		return
 	}
-	args := []any{
-		"round", result.Round,
-		"keep38", result.Keep38,
-	}
-	if result.Keep40ExtraLogged {
-		args = append(args, "keep40_extra", result.Keep40Extra)
-	}
-	args = append(args,
-		"keep40_type1", result.Keep40Type1,
-		"keep40_type3", result.Keep40Type3,
-		"duration_ms", result.Duration.Milliseconds(),
-	)
-	c.config.Logger.Info("heartbeat ok", args...)
-}
-
-func (c *Client) logHeartbeatFailed(round int, err error, failures int, nextAction string) {
-	if !c.config.LogHeartbeats {
+	if result.SuccessfulRound%c.config.HeartbeatLogEvery != 0 {
 		return
 	}
+	args := []any{
+		"round", result.SuccessfulRound,
+		"successful", c.material.heartbeatRounds,
+		"failed", c.material.heartbeatFailures,
+		"keep40_extra_count", c.material.keep40ExtraCount,
+		"last_duration_ms", result.Duration.Milliseconds(),
+		"summary_interval", c.config.HeartbeatLogEvery,
+	}
+	c.config.Logger.Info("heartbeat summary", args...)
+}
+
+func (c *Client) logHeartbeatFailed(result heartbeatResult, err error, failures int, nextAction string) {
+	c.material.heartbeatFailures++
 	c.config.Logger.Info("heartbeat failed",
-		"round", round,
+		"attempt", result.Attempt,
+		"successful_round", result.SuccessfulRound,
 		"error_class", heartbeatErrorClass(err),
 		"consecutive_failures", failures,
 		"next_action", nextAction,
@@ -197,9 +198,6 @@ func (c *Client) logHeartbeatFailed(round int, err error, failures int, nextActi
 }
 
 func (c *Client) logHeartbeatThreshold(failures int) {
-	if !c.config.LogHeartbeats {
-		return
-	}
 	c.config.Logger.Info("heartbeat failure threshold reached; reauthenticating",
 		"consecutive_failures", failures,
 		"reason", "heartbeat_failure",

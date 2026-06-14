@@ -34,7 +34,8 @@ jludrip setup [--config <path>] [--no-probe] [--no-service] [--enable-service]
 jludrip check-config --config <path>
 jludrip inspect-net --config <path>
 jludrip probe --config <path> --confirm-real-network [options]
-jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log] [--log-heartbeats]
+jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log]
+            [--log-heartbeats] [--heartbeat-log-every N]
 ```
 
 `setup` is the recommended path for ordinary users. Useful options:
@@ -94,9 +95,19 @@ Heartbeat summary logs are opt-in:
 ```bash
 jludrip run --config /etc/jludrip/config.toml --log-heartbeats
 jludrip run --config /etc/jludrip/config.toml --json-log --log-heartbeats
+jludrip run --config /etc/jludrip/config.toml --log-heartbeats --heartbeat-log-every 1
 ```
 
-They record only redacted operational status, for example `heartbeat ok round=3 keep38=ok keep40_type1=ok keep40_type3=ok duration_ms=12`, or `heartbeat failed round=4 error_class=timeout consecutive_failures=1 next_action=retry`. They do not include credentials, full network identifiers, raw packets, salt, md5a, or tail values.
+`--log-heartbeats` defaults to one success summary every 100 successful heartbeat rounds, for example `heartbeat summary round=100 successful=100 failed=0 keep40_extra_count=10 last_duration_ms=8 summary_interval=100`. Use `--heartbeat-log-every 1` only for short debugging sessions if every successful round must be visible. Failure logs are always immediate, for example `heartbeat failed attempt=531 successful_round=530 error_class=timeout consecutive_failures=1 next_action=retry`. These logs do not include credentials, full network identifiers, raw packets, salt, md5a, or tail values.
+
+JLUDrip does not write or rotate its own log files. In systemd mode it writes stdout/stderr and journald handles retention:
+
+```bash
+journalctl -u jludrip.service -f
+journalctl -u jludrip.service --since "1 hour ago"
+```
+
+Avoid long-running `... | tee -a ~/jludrip.log` unless you also manage that file yourself; ordinary files do not rotate automatically.
 
 If you change your JLU password while the service is running, update credentials safely with:
 

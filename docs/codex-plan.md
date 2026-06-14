@@ -134,14 +134,15 @@
 
 本阶段补充长期运行诊断能力，但默认保持安静：
 
-- 新增 `jludrip run --log-heartbeats`，显式开启每轮 heartbeat 摘要。
+- 新增 `jludrip run --log-heartbeats`，显式开启成功 heartbeat 摘要；默认每 100 个成功 heartbeat 输出一条 summary。
+- 新增 `--heartbeat-log-every N`，其中 `N=1` 可用于短时逐轮调试，`N=0` 非法。
 - JSON 模式可组合 `--json-log --log-heartbeats`，字段稳定且仍然脱敏。
-- 成功日志仅包含 round、keep38/keep40 步骤状态和 duration_ms。
-- 失败日志仅包含 error_class、consecutive_failures 和 next_action；达到阈值时记录 `reauthenticating reason=heartbeat_failure`。
+- 成功 summary 仅包含 round、successful、failed、keep40_extra_count、last_duration_ms 和 summary_interval。
+- 失败日志不受 `--log-heartbeats` 或 summary 间隔限制，立即包含 attempt、successful_round、error_class、consecutive_failures 和 next_action；达到阈值时记录 `reauthenticating reason=heartbeat_failure`。
 - SSID 不匹配或未知时不输出 heartbeat ok/failed，也不发送认证包。
 - 自动测试覆盖成功、连续轮次、失败重试、阈值重认证、JSON 字段和敏感字段缺失。
 
-下一项工作是在已验证目标机上短时开启 `--log-heartbeats`，确认 journald 中可以观察到心跳持续成功，同时检查日志量和脱敏表现。
+下一项工作是在已验证目标机上短时开启 `--log-heartbeats --heartbeat-log-every 1`，确认逐轮调试仍可用；长期 systemd 模式保持默认安静或使用 100 轮 summary。
 
 ## 阶段 9：开箱即用 Setup
 
@@ -174,3 +175,16 @@
 - systemd unit 新增 `ExecReload=/bin/kill -HUP $MAINPID`，仍不包含 username/password。
 
 下一项工作是在目标机上验证错误密码进入等待状态、`sudo jludrip setup --update-credentials --reload-service` 后恢复认证，以及 journald 中没有敏感字段或高频日志刷屏。
+
+## 阶段 11：长期日志降噪
+
+状态：**已完成实现，待目标机观察**。
+
+- `waiting_for_target_ssid` 轮询从 3 秒调整为 5 秒，日志仍 60 秒限频。
+- 默认 `run` 和 systemd unit 不输出成功 heartbeat。
+- `--log-heartbeats` 默认每 100 个成功 heartbeat 输出一条 `heartbeat summary`。
+- `--heartbeat-log-every 1` 保留逐轮调试能力；`0` 会报参数错误。
+- heartbeat 失败、阈值重认证、auth reject、config reload 和 SSID 状态变化仍即时输出。
+- 文档明确 JLUDrip 不写自管理日志文件，systemd 下交给 journald 滚动；不建议长期 `tee -a` 到普通文件。
+
+下一项工作是在目标机上以默认 systemd unit 观察 journald 写入频率，并仅在排障时短期开启 heartbeat summary。

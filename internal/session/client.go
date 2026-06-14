@@ -37,6 +37,7 @@ type Config struct {
 	LogoutTimeout             time.Duration
 	SendKeep40Extra           bool
 	LogHeartbeats             bool
+	HeartbeatLogEvery         int
 	MaxHeartbeatRounds        int
 	Backoff                   *retry.Backoff
 	Random                    io.Reader
@@ -44,15 +45,18 @@ type Config struct {
 }
 
 type sessionMaterial struct {
-	valid            bool
-	salt             drcomd.Salt
-	clientIP         drcomd.IPv4
-	md5a             drcomd.Digest
-	tail1            drcomd.Tail1
-	tail2            drcomd.Tail2
-	keepAliveVersion drcomd.Version
-	sequence         byte
-	heartbeatRounds  int
+	valid             bool
+	salt              drcomd.Salt
+	clientIP          drcomd.IPv4
+	md5a              drcomd.Digest
+	tail1             drcomd.Tail1
+	tail2             drcomd.Tail2
+	keepAliveVersion  drcomd.Version
+	sequence          byte
+	heartbeatAttempts int
+	heartbeatRounds   int
+	heartbeatFailures int
+	keep40ExtraCount  int
 }
 
 func (m *sessionMaterial) clear() {
@@ -95,6 +99,12 @@ func New(clientTransport transport.Transport, cfg Config) (*Client, error) {
 	}
 	if cfg.MaxHeartbeatRounds < 0 {
 		return nil, &ConfigError{Field: "maximum heartbeat rounds must not be negative"}
+	}
+	if cfg.HeartbeatLogEvery < 0 {
+		return nil, &ConfigError{Field: "heartbeat log interval must not be negative"}
+	}
+	if cfg.HeartbeatLogEvery == 0 {
+		cfg.HeartbeatLogEvery = 100
 	}
 	if clientTransport.RemoteAddr() == nil {
 		return nil, &ConfigError{Field: "transport remote endpoint is required"}

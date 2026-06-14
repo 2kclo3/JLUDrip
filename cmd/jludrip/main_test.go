@@ -68,6 +68,12 @@ func installMockRunReloadSignal(t *testing.T) chan struct{} {
 	return reloads
 }
 
+func TestDefaultSSIDPollDelayIsFiveSeconds(t *testing.T) {
+	if runSSIDPollDelay != 5*time.Second {
+		t.Fatalf("runSSIDPollDelay = %s", runSSIDPollDelay)
+	}
+}
+
 func TestProbeRefusesRealNetworkWithoutConfirmationBeforeNetworkInspection(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	err := run([]string{"probe", "--config", "../../testdata/configs/valid.toml"}, &stdout, &stderr)
@@ -100,14 +106,14 @@ func TestRunOnceLogHeartbeats(t *testing.T) {
 	installMockSSIDChecker(t, "JLU.PC", true)
 	server, path := runTestConfig(t, sessiontest.NormalScenario())
 	var stdout, stderr bytes.Buffer
-	if err := runWithContext(context.Background(), []string{"run", "--config", path, "--once", "--log-heartbeats"}, &stdout, &stderr); err != nil {
+	if err := runWithContext(context.Background(), []string{"run", "--config", path, "--once", "--log-heartbeats", "--heartbeat-log-every", "1"}, &stdout, &stderr); err != nil {
 		t.Fatalf("run --once --log-heartbeats: %v", err)
 	}
 	if stats := server.Stats(); stats.SuccessfulRounds != 1 || stats.Logouts != 1 {
 		t.Fatalf("stats = %+v", stats)
 	}
 	output := stdout.String()
-	for _, required := range []string{"heartbeat ok", "round=1", "keep38=ok", "keep40_extra=ok", "keep40_type1=ok", "keep40_type3=ok", "duration_ms="} {
+	for _, required := range []string{"heartbeat summary", "round=1", "successful=1", "failed=0", "keep40_extra_count=1", "last_duration_ms=", "summary_interval=1"} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("heartbeat log missing %q: %s", required, output)
 		}
@@ -116,15 +122,38 @@ func TestRunOnceLogHeartbeats(t *testing.T) {
 	assertHeartbeatLogRedacted(t, output)
 }
 
+func TestRunLogHeartbeatsDefaultSuppressesSuccessBefore100(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
+	server, path := runTestConfig(t, sessiontest.NormalScenario())
+	var stdout, stderr bytes.Buffer
+	if err := runWithContext(context.Background(), []string{"run", "--config", path, "--once", "--log-heartbeats"}, &stdout, &stderr); err != nil {
+		t.Fatalf("run --once --log-heartbeats: %v", err)
+	}
+	if stats := server.Stats(); stats.SuccessfulRounds != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if strings.Contains(stdout.String(), "heartbeat summary") || strings.Contains(stdout.String(), "heartbeat ok") {
+		t.Fatalf("default heartbeat log cadence was too noisy: %s", stdout.String())
+	}
+}
+
+func TestRunRejectsInvalidHeartbeatLogEvery(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	err := runWithContext(context.Background(), []string{"run", "--config", "unused.toml", "--heartbeat-log-every", "0"}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "--heartbeat-log-every must be at least 1") {
+		t.Fatalf("unexpected error = %v", err)
+	}
+}
+
 func TestRunJSONLogHeartbeats(t *testing.T) {
 	installMockSSIDChecker(t, "JLU.PC", true)
 	_, path := runTestConfig(t, sessiontest.NormalScenario())
 	var stdout, stderr bytes.Buffer
-	if err := runWithContext(context.Background(), []string{"run", "--config", path, "--once", "--json-log", "--log-heartbeats"}, &stdout, &stderr); err != nil {
+	if err := runWithContext(context.Background(), []string{"run", "--config", path, "--once", "--json-log", "--log-heartbeats", "--heartbeat-log-every", "1"}, &stdout, &stderr); err != nil {
 		t.Fatalf("run json heartbeat: %v", err)
 	}
 	output := stdout.String()
-	for _, required := range []string{`"msg":"heartbeat ok"`, `"round":1`, `"keep38":"ok"`, `"keep40_extra":"ok"`, `"keep40_type1":"ok"`, `"keep40_type3":"ok"`, `"duration_ms":`} {
+	for _, required := range []string{`"msg":"heartbeat summary"`, `"round":1`, `"successful":1`, `"failed":0`, `"keep40_extra_count":1`, `"last_duration_ms":`, `"summary_interval":1`} {
 		if !strings.Contains(output, required) {
 			t.Fatalf("json heartbeat log missing %q: %s", required, output)
 		}
@@ -197,6 +226,75 @@ func TestRunCredentialRejectionUsesLowFrequencyRetry(t *testing.T) {
 		t.Fatalf("missing credential wait log: %s", stdout.String())
 	}
 	assertRunLogRedacted(t, stdout.String())
+}
+
+func TestRunHeartbeatFailureLogsWithoutDebugSuccessLogging(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
+	server, path := runTestConfig(t, sessiontest.HeartbeatFailures(0, 1))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- runWithContext(ctx, []string{"run", "--config", path}, &stdout, &stderr)
+	}()
+	waitDeadline := time.Now().Add(5 * time.Second)
+	for server.Stats().Keep38 < 1 && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(3500 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run heartbeat failure: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not stop")
+	}
+	output := stdout.String()
+	for _, required := range []string{"heartbeat failed", "attempt=1", "successful_round=0", "error_class=timeout", "consecutive_failures=1", "next_action=retry"} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("missing heartbeat failure field %q: %s", required, output)
+		}
+	}
+	if strings.Contains(output, "heartbeat summary") || strings.Contains(output, "heartbeat ok") {
+		t.Fatalf("success heartbeat log should not be enabled: %s", output)
+	}
+	assertRunLogRedacted(t, output)
+}
+
+func TestRunJSONHeartbeatFailureFields(t *testing.T) {
+	installMockSSIDChecker(t, "JLU.PC", true)
+	server, path := runTestConfig(t, sessiontest.HeartbeatFailures(0, 1))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		done <- runWithContext(ctx, []string{"run", "--config", path, "--json-log"}, &stdout, &stderr)
+	}()
+	waitDeadline := time.Now().Add(5 * time.Second)
+	for server.Stats().Keep38 < 1 && time.Now().Before(waitDeadline) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(3500 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run json heartbeat failure: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not stop")
+	}
+	output := stdout.String()
+	for _, required := range []string{`"msg":"heartbeat failed"`, `"attempt":1`, `"successful_round":0`, `"error_class":"timeout"`, `"consecutive_failures":1`, `"next_action":"retry"`} {
+		if !strings.Contains(output, required) {
+			t.Fatalf("missing JSON heartbeat failure field %q: %s", required, output)
+		}
+	}
+	assertRunLogRedacted(t, output)
 }
 
 func TestRunAuthRejectWaitsForConfigChangeBeforeRetry(t *testing.T) {

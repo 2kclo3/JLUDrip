@@ -30,7 +30,7 @@ import (
 
 var (
 	ssidChecker            netstate.SSIDChecker = networkmanager.New()
-	runSSIDPollDelay                            = 3 * time.Second
+	runSSIDPollDelay                            = 5 * time.Second
 	runSSIDLogInterval                          = time.Minute
 	runConfigCheckInterval                      = time.Minute
 	runReloadSignal                             = realRunReloadSignal
@@ -168,6 +168,7 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	maxRuntime := set.Duration("max-runtime", 0, "optional total runtime limit")
 	jsonLog := set.Bool("json-log", false, "write structured JSON logs")
 	logHeartbeats := set.Bool("log-heartbeats", false, "write redacted heartbeat summary logs")
+	heartbeatLogEvery := set.Int("heartbeat-log-every", 100, "successful heartbeat summary interval when --log-heartbeats is set")
 	if err := set.Parse(args); err != nil {
 		return err
 	}
@@ -179,6 +180,9 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	}
 	if *maxRuntime < 0 {
 		return errors.New("--max-runtime must not be negative")
+	}
+	if *heartbeatLogEvery <= 0 {
+		return errors.New("--heartbeat-log-every must be at least 1")
 	}
 	loaded, err := loadRunConfig(*path)
 	if err != nil {
@@ -201,7 +205,7 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	pendingReauthReason := ""
 	for {
 		cfg := loaded.cfg
-		client, err := buildSessionClient(ctx, cfg, loaded.profile, loaded.backoff, logger, *once, *logHeartbeats)
+		client, err := buildSessionClient(ctx, cfg, loaded.profile, loaded.backoff, logger, *once, *logHeartbeats, *heartbeatLogEvery)
 		if err == nil {
 			if pendingReauthReason != "" {
 				logger.Info("reauthenticating", "reason", pendingReauthReason)
@@ -453,7 +457,7 @@ var (
 	errTargetSSIDUnknown    = errors.New("current Wi-Fi SSID could not be confirmed")
 )
 
-func buildSessionClient(ctx context.Context, cfg config.Config, profile drcomd.Profile, backoff *retry.Backoff, logger session.Logger, once bool, logHeartbeats bool) (*session.Client, error) {
+func buildSessionClient(ctx context.Context, cfg config.Config, profile drcomd.Profile, backoff *retry.Backoff, logger session.Logger, once bool, logHeartbeats bool, heartbeatLogEvery int) (*session.Client, error) {
 	info, err := netinfo.Inspect(cfg.Interface)
 	if err != nil || !info.Up() {
 		return nil, errors.New("configured interface is unavailable")
@@ -518,6 +522,7 @@ func buildSessionClient(ctx context.Context, cfg config.Config, profile drcomd.P
 		LogoutTimeout:             3 * time.Second,
 		SendKeep40Extra:           true,
 		LogHeartbeats:             logHeartbeats,
+		HeartbeatLogEvery:         heartbeatLogEvery,
 		MaxHeartbeatRounds:        maxHeartbeatRounds,
 		Backoff:                   backoff,
 		Logger:                    logger,
@@ -758,5 +763,5 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  jludrip inspect-net --config <path>")
 	fmt.Fprintln(w, "  jludrip setup [--config <path>] [--no-probe] [--no-service] [--enable-service] [--update-credentials] [--reload-service] [--interface <name>]")
 	fmt.Fprintln(w, "  jludrip probe --config <path> --confirm-real-network [--stage challenge|login|heartbeat|logout|full] [--skip-ssid-check]")
-	fmt.Fprintln(w, "  jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log] [--log-heartbeats]")
+	fmt.Fprintln(w, "  jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log] [--log-heartbeats] [--heartbeat-log-every N]")
 }

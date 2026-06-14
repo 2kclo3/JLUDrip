@@ -154,11 +154,11 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 
 启动阶段的接口或 DHCP 未就绪会使用配置退避等待；目标 SSID 不匹配或未知时使用低频轮询等待，不触发认证重试。切回 `JLU.PC` 后下一轮轮询进入 Challenge。源端口绑定冲突和配置错误明确退出。运行中连续三轮心跳失败会清空会话材料并重新检查 SSID 后重新认证。程序不 daemonize、不写 PID 文件、不执行 shell，systemd 只管理前台进程生命周期。
 
-默认日志只记录状态变化和恢复事件。`--log-heartbeats` 开启后，每轮成功 heartbeat 记录一条脱敏摘要，字段包括 session-local `round`、keep38/keep40 type1/type3 状态、可选 keep40 extra 状态和 `duration_ms`。失败时记录 `error_class`、`consecutive_failures` 和 `next_action`；达到阈值时额外记录 `reauthenticating reason=heartbeat_failure`。这些日志不包含原始包、salt、md5a、tail、完整 IP/MAC、完整用户名或密码。
+默认日志只记录状态变化和恢复事件，成功 heartbeat 不写日志。`--log-heartbeats` 开启后默认每 100 个成功 heartbeat 记录一条 summary，字段包括 `round`、`successful`、`failed`、`keep40_extra_count`、`last_duration_ms` 和 `summary_interval`；`--heartbeat-log-every 1` 可用于短时逐轮调试。失败时无论是否开启成功摘要，都会立即记录 `attempt`、`successful_round`、`error_class`、`consecutive_failures` 和 `next_action`；达到阈值时额外记录 `reauthenticating reason=heartbeat_failure`。这些日志不包含原始包、salt、md5a、tail、完整 IP/MAC、完整用户名或密码。
 
 ## Target SSID Gating
 
-Linux/Pop!_OS 下通过 NetworkManager 系统 D-Bus 查询指定 interface 的当前 Wi-Fi SSID。实现不调用 `nmcli`、`iwgetid`、`iw` 或 shell，也不需要 root。若 D-Bus 或 NetworkManager 不可用，真实 `run` 默认保守等待并记录 `ssid_unknown`，不会发送认证包；自动测试通过 mock checker 覆盖匹配、非匹配和未知状态。
+Linux/Pop!_OS 下通过 NetworkManager 系统 D-Bus 查询指定 interface 的当前 Wi-Fi SSID。实现不调用 `nmcli`、`iwgetid`、`iw` 或 shell，也不需要 root。若 D-Bus 或 NetworkManager 不可用，真实 `run` 默认保守等待并记录 `ssid_unknown`，不会发送认证包；自动测试通过 mock checker 覆盖匹配、非匹配和未知状态。等待目标 SSID 的轮询间隔为 5 秒，日志仍按 60 秒限频。
 
 允许日志输出目标 SSID `JLU.PC`，因为它是公开校园网名称。非目标 SSID 只显示为 `<not-target>` 或错误类别，不记录真实名称。`inspect-net` 使用 `ssid_match=true|false|unknown` 和 `current_ssid_redacted=<target>|<not-target>|<unknown>` 表达状态。
 
