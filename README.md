@@ -162,6 +162,8 @@ The installer never creates credentials, overwrites an existing configuration, r
 
 The systemd service can remain enabled on a laptop that sometimes joins other Wi-Fi networks: JLUDrip waits silently outside the target SSID and resumes when JLU.PC is active. Do not use `probe --skip-ssid-check` on real networks except for a deliberately controlled diagnostic.
 
+The hardened systemd unit restricts address families to `AF_INET AF_UNIX AF_NETLINK`: IPv4 UDP for DrCOM, Unix sockets for system D-Bus/NetworkManager, and netlink for Linux network interface/address state. It intentionally does not allow `AF_PACKET`.
+
 ## Development
 
 All automated network tests use an artificial UDP server bound to `127.0.0.1` and synthetic data.

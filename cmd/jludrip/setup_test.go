@@ -415,6 +415,9 @@ func TestSetupCanEnableSystemdWithMock(t *testing.T) {
 	if strings.Contains(systemdUnitTemplate, "username") || strings.Contains(systemdUnitTemplate, "password") {
 		t.Fatal("unit template contains credential fields")
 	}
+	if !strings.Contains(systemdUnitTemplate, "RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK") || strings.Contains(systemdUnitTemplate, "AF_PACKET") {
+		t.Fatal("unit template address-family sandbox is not correctly scoped")
+	}
 }
 
 func TestSetupNetworkManagerUnavailableIsUnderstandable(t *testing.T) {

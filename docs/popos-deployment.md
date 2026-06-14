@@ -126,7 +126,7 @@ ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
@@ -136,6 +136,8 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 ```
+
+`RestrictAddressFamilies` 保持最小放行：`AF_INET` 用于 DrCOM IPv4 UDP，`AF_UNIX` 用于 system D-Bus/NetworkManager，`AF_NETLINK` 用于 Linux 网络接口和地址状态读取。不要加入 `AF_PACKET`，也不要去掉地址族限制。
 
 `Restart=always` 是进程级兜底；程序本身应在网络瞬断时留在进程内退避重连。这样不会把普通 Wi-Fi 抖动变成 systemd 高频拉起。
 

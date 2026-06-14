@@ -38,13 +38,13 @@ func TestSystemdUnitUsesHardenedForegroundRun(t *testing.T) {
 	for _, required := range []string{
 		"User=jludrip", "ExecStart=/usr/local/bin/jludrip run --config /etc/jludrip/config.toml",
 		"ExecReload=/bin/kill -HUP $MAINPID",
-		"Restart=always", "NoNewPrivileges=yes", "ProtectHome=yes", "RestrictAddressFamilies=AF_INET AF_UNIX", "LimitCORE=0",
+		"Restart=always", "NoNewPrivileges=yes", "ProtectHome=yes", "RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK", "LimitCORE=0",
 	} {
 		if !strings.Contains(unit, required) {
 			t.Fatalf("unit missing %q", required)
 		}
 	}
-	for _, forbidden := range []string{"AF_PACKET", "AF_NETLINK", "RestrictAddressFamilies=~", "RestrictAddressFamilies=any"} {
+	for _, forbidden := range []string{"AF_PACKET", "RestrictAddressFamilies=~", "RestrictAddressFamilies=any"} {
 		if strings.Contains(unit, forbidden) {
 			t.Fatalf("unit contains forbidden address family setting %q", forbidden)
 		}
