@@ -50,7 +50,7 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := c.Profile.validate(); err != nil {
-		return fmt.Errorf("unverified profile configuration: %w", err)
+		return fmt.Errorf("profile configuration: %w", err)
 	}
 	return nil
 }
@@ -76,7 +76,7 @@ func (r ReconnectConfig) validate() error {
 
 func (p ProfileConfig) validate() error {
 	if strings.TrimSpace(p.Name) == "" {
-		return fmt.Errorf("profile name must not be empty and remains unverified")
+		return fmt.Errorf("profile name must not be empty")
 	}
 	if _, err := p.ChallengeVersionByte(); err != nil {
 		return fmt.Errorf("challenge_version: %w", err)

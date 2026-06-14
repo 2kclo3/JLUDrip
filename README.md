@@ -2,7 +2,7 @@
 
 JLUDrip is a minimal Go implementation of the JLU.PC / DrCOM D UDP authentication protocol for a user's own authorized account. It does not implement 802.1x, PPPoE, raw sockets, account sharing, device-limit bypasses, a GUI, or a web service.
 
-The current build is **not ready for long-running deployment**. Protocol profile constants remain unverified against the current JLU.PC environment.
+The default profile is **validated on current environment** using redacted, user-authorized Pop!_OS/JLU.PC probe results. This status is scoped to that device, account, network, and server version; it is not a permanent compatibility guarantee.
 
 ## Commands
 
@@ -11,6 +11,7 @@ jludrip --version
 jludrip check-config --config <path>
 jludrip inspect-net --config <path>
 jludrip probe --config <path> --confirm-real-network [options]
+jludrip run --config <path> [--once] [--max-runtime <duration>] [--json-log]
 ```
 
 `probe` is a bounded, one-shot field-validation tool. For a non-localhost server it refuses to run unless `--confirm-real-network` is present. It only contacts the configured `server:port`, uses one configured profile, never scans or rotates MAC/IP values, and never starts a long-running heartbeat loop.
@@ -31,6 +32,24 @@ jludrip probe --config ./config.toml --confirm-real-network --stage full --max-r
 
 `full` performs at most challenge, login, one to three explicitly bounded heartbeat rounds, and best-effort logout. Hard limits are 20 total requests, 2 minutes total time, 30 seconds per I/O operation, and 3 heartbeat rounds. Output contains redacted metadata only; do not commit real probe output without manually reviewing it for sensitive data.
 
+Probe output names the outer datagram byte as `packet_type` and the keep40 subtype as `keepalive_type`. Address values are explicitly named `server_resolved_redacted` and `bind_ip_redacted`; they are diagnostic masks, while the UDP socket uses the real interface host address internally.
+
+## Long-running Mode
+
+Run one heartbeat round and logout before deployment:
+
+```bash
+jludrip run --config /etc/jludrip/config.toml --once
+```
+
+Run in the foreground for systemd supervision:
+
+```bash
+jludrip run --config /etc/jludrip/config.toml
+```
+
+`run` handles SIGINT/SIGTERM, bounded logout, heartbeat failure reconstruction, and exponential reconnect backoff. It does not daemonize or write a PID file.
+
 Keep passwords only in a configuration file with mode `0600`. Do not place them in command arguments, logs, environment variables, or systemd units. See [`configs/config.example.toml`](configs/config.example.toml).
 
 ## Configuration Fields
@@ -42,6 +61,25 @@ The strict TOML decoder accepts exactly these keys:
 - `[profile]`: `name`, `challenge_version`, `auth_version`, `adapter_num`, `control_check`, `ip_dog`, `initial_keepalive_version`, `bind_local_port`, `local_port`.
 
 TOML basic strings (`"value"`) and literal strings (`'value'`) are both supported. Unknown keys are rejected with their full dotted name and source position. Decoder errors include the file, line, and column but never echo source lines, usernames, or passwords.
+
+## Pop!_OS Installation
+
+Only install the long-running service after a successful controlled `probe --stage full`:
+
+```bash
+sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64
+sudo install -o jludrip -g jludrip -m 0600 ./config.toml /etc/jludrip/config.toml
+sudo systemctl enable --now jludrip.service
+```
+
+Optional recovery hooks are installed only when explicitly requested:
+
+```bash
+sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64 \
+  --with-hooks --interface YOUR_WIFI_INTERFACE
+```
+
+The installer never creates credentials, overwrites an existing configuration, runs probe, or starts authentication unless `--start` is explicitly supplied. See [`docs/popos-deployment.md`](docs/popos-deployment.md).
 
 ## Development
 

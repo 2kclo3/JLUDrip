@@ -69,9 +69,13 @@
 - 脱敏文本/JSON 结果；不保留原始报文或会话材料。
 - localhost fake server 覆盖 challenge、login、full、超时、登录拒绝和 logout 超时。
 
-## 下一阶段：受控现场实测
+## 阶段 5：受控现场实测
 
-下一阶段应由用户在本人授权的 Pop!_OS 目标机和 JLU.PC 网络中手动执行，不是公开发布：
+状态：**已完成当前环境验证**。
+
+用户已在本人授权的 Pop!_OS 目标机和 JLU.PC 网络中完成 challenge、login、1 轮与 3 轮 full probe。仅提供并记录了脱敏类型、长度、请求数和成功状态，没有保存原始包或会话材料。当前精确 profile 标记为 `validated on current environment`，任何常量或源端口模式修改都会回到 unverified。
+
+完成步骤：
 
 1. 先运行 `check-config` 与 `inspect-net`，人工确认接口和遮盖后的网络选择。
 2. 执行 `probe --stage challenge --confirm-real-network`，核对响应类型和长度结论。
@@ -79,7 +83,7 @@
 4. 人工审查脱敏输出，只把结论写入协议文档，不提交原始输出或任何敏感材料。
 5. 将实测通过的唯一环境记录为 “validated on current environment”，未验证字段继续保持 unverified。
 
-## 阶段 5：Linux 集成
+## 阶段 6：Linux 集成与正式 Run
 
 - 增加纯 Go linux/amd64 构建和 CI。
 - 编写 systemd unit、专用用户安装说明和加固选项。
@@ -88,7 +92,14 @@
 
 完成标准：静态单二进制可在 x86_64 Pop!_OS 以低权限用户运行，并能由 systemd 管理。
 
-## 阶段 6：现场稳定性验证
+状态：**已完成实现，待目标机长期稳定性验收**。
+
+- `jludrip run` 前台长期模式、SIGINT/SIGTERM、`--once`、`--max-runtime`、JSON 日志。
+- systemd hardened unit、可选 NetworkManager dispatcher 和 system sleep hook。
+- 默认不启动、不写配置、不执行 probe 的安装器，以及保留配置的卸载器。
+- localhost fake server 与 race 测试覆盖一次运行、取消、logout、重连和策略拒绝。
+
+## 下一阶段：现场稳定性验证
 
 - 验证正常登录、心跳和注销。
 - 验证开机、进程重启、Wi-Fi 断开/恢复、DHCP 变化、挂起/恢复。
@@ -97,4 +108,4 @@
 
 完成标准：所有恢复场景自动回到 Online，策略错误不会产生高频请求。
 
-在协议 profile 未经现场确认前，不应先写 systemd 安装器、公开发布包或长期网络循环。下一项工作仅是目标机上的受控、人工现场验证。
+下一项工作是在当前已验证环境中完成 `run --once`、systemd 启停、Wi-Fi 断开恢复、DHCP 变化、挂起恢复和至少 24 小时稳定性观察。当前环境验证不应被描述为永久通用兼容性。

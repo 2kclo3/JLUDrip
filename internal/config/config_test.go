@@ -127,9 +127,6 @@ func TestConfigStringRedactsSensitiveValues(t *testing.T) {
 			t.Fatalf("config String contains sensitive value %q", forbidden)
 		}
 	}
-	if !strings.Contains(output, "unverified") {
-		t.Fatal("config String does not mark profile unverified")
-	}
 }
 
 func TestDefaults(t *testing.T) {
@@ -146,7 +143,7 @@ func TestProfileHexValidation(t *testing.T) {
 	cfg.Password = "synthetic-secret"
 	cfg.Interface = "test0"
 	cfg.Profile.AuthVersion = "0x123"
-	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "unverified") {
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "profile configuration") {
 		t.Fatalf("unexpected validation result: %v", err)
 	}
 }

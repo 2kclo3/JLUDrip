@@ -72,6 +72,11 @@ func ProfileFromConfig(cfg config.ProfileConfig) (drcomd.Profile, error) {
 	if err != nil {
 		return drcomd.Profile{}, err
 	}
+	if challenge == 0x6a && auth == (drcomd.Version{0x6a, 0x00}) && adapter == 0x05 &&
+		control == 0x20 && ipDog == 0x01 && keepAlive == (drcomd.Version{0xdc, 0x02}) &&
+		cfg.BindLocalPort && cfg.LocalPort == config.DefaultPort {
+		return drcomd.NewCurrentEnvironmentValidatedProfile(cfg.Name, challenge, auth, adapter, control, ipDog, keepAlive, cfg.BindLocalPort)
+	}
 	return drcomd.NewUnverifiedProfile(cfg.Name, challenge, auth, adapter, control, ipDog, keepAlive, cfg.BindLocalPort)
 }
 
@@ -169,18 +174,25 @@ func newResult(input Input) Result {
 		configured = securelog.RedactIP(configured)
 	}
 	return Result{
-		StartedAt:         input.Now(),
-		StageRequested:    string(input.Options.Stage),
-		ServerConfigured:  configured,
-		ServerResolved:    securelog.RedactIP(input.ResolvedIP.String()),
-		Port:              input.Config.Port,
-		Interface:         input.Config.Interface,
-		BindIPRedacted:    securelog.RedactIP(input.BindIP.String()),
-		MACRedacted:       securelog.RedactMAC(input.MAC.String()),
-		ProfileName:       input.Profile.Name,
-		ProfileUnverified: true,
-		FinalState:        "probe_running",
+		StartedAt:              input.Now(),
+		StageRequested:         string(input.Options.Stage),
+		ServerConfigured:       configured,
+		ServerResolvedRedacted: securelog.RedactIP(input.ResolvedIP.String()),
+		Port:                   input.Config.Port,
+		Interface:              input.Config.Interface,
+		BindIPRedacted:         securelog.RedactIP(input.BindIP.String()),
+		MACRedacted:            securelog.RedactMAC(input.MAC.String()),
+		ProfileName:            input.Profile.Name,
+		ProfileStatus:          ProfileStatus(input.Profile),
+		FinalState:             "probe_running",
 	}
+}
+
+func ProfileStatus(profile drcomd.Profile) string {
+	if profile.Verified {
+		return "validated_on_current_environment"
+	}
+	return "unverified"
 }
 
 func (r *runner) challenge(ctx context.Context, attempt *AttemptResult, sequence byte) (drcomd.ChallengeResponse, error) {
@@ -199,7 +211,7 @@ func (r *runner) challenge(ctx context.Context, attempt *AttemptResult, sequence
 		return drcomd.ChallengeResponse{}, err
 	}
 	attempt.Success = true
-	r.observe("challenge_response_type_ok")
+	r.observe("challenge_packet_type_0x02")
 	r.observe(fmt.Sprintf("challenge_response_len_%d", len(responsePacket)))
 	r.observe("server_observed_client_ip_present")
 	return response, nil
@@ -233,7 +245,7 @@ func (r *runner) login(ctx context.Context, session *material) error {
 		return err
 	}
 	r.result.Login.Success = true
-	r.observe("login_success_response_type_0x04")
+	r.observe("login_packet_type_0x04")
 	session.md5a, session.tail1 = md5a, response.Tail
 	session.keepAliveVersion = r.input.Profile.InitialKeepAliveVer
 	return nil
@@ -283,6 +295,7 @@ func (r *runner) heartbeat(ctx context.Context, session *material, sendExtra boo
 		return err
 	}
 	r.result.Keep40Type1.Success = true
+	r.result.Keep40Type1.KeepAliveType = "0x02"
 	session.tail2 = type1.Tail
 	r.observe("keep40_type1_session_token_present")
 
@@ -301,7 +314,8 @@ func (r *runner) heartbeat(ctx context.Context, session *material, sendExtra boo
 		return err
 	}
 	r.result.Keep40Type3.Success = true
-	r.observe("keep40_type3_response_type_0x04")
+	r.result.Keep40Type3.KeepAliveType = "0x04"
+	r.observe("keep40_type3_inner_keepalive_type_0x04")
 	return nil
 }
 
@@ -322,7 +336,10 @@ func (r *runner) keep40Extra(ctx context.Context, session *material) error {
 		return err
 	}
 	r.result.Keep40Extra.Success = true
-	r.observe("keep40_extra_response_type_0x07")
+	if len(response) >= 6 {
+		r.result.Keep40Extra.KeepAliveType = fmt.Sprintf("0x%02x", response[5])
+	}
+	r.observe("keep40_extra_outer_packet_type_0x07")
 	return nil
 }
 
@@ -352,7 +369,7 @@ func (r *runner) logout(ctx context.Context, session *material) error {
 		return err
 	}
 	r.result.Logout.Success = true
-	r.observe("logout_response_type_0x04")
+	r.observe("logout_packet_type_0x04")
 	return nil
 }
 
@@ -392,7 +409,7 @@ func (r *runner) exchange(ctx context.Context, packet []byte, attempt *AttemptRe
 		}
 		attempt.ResponseLen = len(response)
 		if len(response) > 0 {
-			attempt.ResponseType = fmt.Sprintf("0x%02x", response[0])
+			attempt.PacketType = fmt.Sprintf("0x%02x", response[0])
 		}
 		return response, nil
 	}

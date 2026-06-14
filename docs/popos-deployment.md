@@ -1,12 +1,12 @@
 # Pop!_OS / Ubuntu 部署设计
 
-> 当前版本仅提供受控、一次性的 `probe` 现场验证模式，尚不应安装为 systemd 长期服务。下文 systemd、dispatcher 和 sleep hook 内容仍是后续设计，不是本阶段的安装步骤。
+> 当前默认 profile 已在用户本人授权的当前 Pop!_OS/JLU.PC 环境完成受控 full probe。只有完成同等验证后才应启用长期 `run` 服务；该结论不保证其他设备、校区或未来服务端版本兼容。
 
 ## 构建目标
 
 开发机为 Apple Silicon macOS，运行机为 x86_64 Pop!_OS。Go 实现必须保持纯 Go，不引入 CGO 依赖。
 
-交叉编译命令计划：
+交叉编译命令：
 
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
@@ -49,9 +49,29 @@ ldd /usr/local/bin/jludrip
 
 不加入 `sudo`、`adm`、`netdev` 等额外组，不授予 capability。普通用户绑定 UDP `61440` 不需要 root，因为端口高于 1024。
 
+## 安装步骤
+
+安装器必须以 root 运行，但客户端进程不使用 root。默认安装不会创建配置、执行 probe 或启动认证：
+
+```bash
+sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64
+sudo install -o jludrip -g jludrip -m 0600 ./config.toml /etc/jludrip/config.toml
+sudo /usr/local/bin/jludrip check-config --config /etc/jludrip/config.toml
+sudo -u jludrip /usr/local/bin/jludrip run --config /etc/jludrip/config.toml --once
+sudo systemctl enable --now jludrip.service
+```
+
+已有 `/etc/jludrip/config.toml` 不会被覆盖。安装器只会把已有配置调整为 `jludrip:jludrip`、模式 `0600`。也可在配置准备完成后显式使用 `--start`。
+
+卸载会保留 `/etc/jludrip`：
+
+```bash
+sudo ./scripts/uninstall-popos.sh
+```
+
 ## systemd 服务
 
-计划 unit：
+仓库中的 `packaging/systemd/jludrip.service`：
 
 ```ini
 [Unit]
@@ -63,7 +83,7 @@ After=NetworkManager.service network-online.target
 Type=simple
 User=jludrip
 Group=jludrip
-ExecStart=/usr/local/bin/jludrip --config /etc/jludrip/config.toml
+ExecStart=/usr/local/bin/jludrip run --config /etc/jludrip/config.toml
 Restart=always
 RestartSec=5s
 TimeoutStopSec=8s
@@ -90,6 +110,13 @@ WantedBy=multi-user.target
 
 ## NetworkManager Dispatcher
 
+hooks 默认不安装。显式安装并指定目标接口：
+
+```bash
+sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64 \
+  --with-hooks --interface YOUR_WIFI_INTERFACE
+```
+
 dispatcher hook 的职责很窄：当目标接口发生 `up`、`dhcp4-change` 或 `connectivity-change` 时，执行：
 
 ```bash
@@ -98,7 +125,7 @@ systemctl try-restart jludrip.service
 
 对于 `down` 事件可选择停止或重启后让程序进入等待网络状态。首版建议只在接口恢复或地址变化时重启，以便重新绑定地址并清空旧会话。
 
-hook 必须：
+hook 使用 `/etc/jludrip/interface` 中不含凭据的单行接口名，并且：
 
 - 检查接口名是否与部署配置一致。
 - 不读取配置密码，不向日志输出环境变量。
@@ -141,8 +168,10 @@ systemctl show jludrip.service -p NRestarts
 
 部署验收应覆盖开机、服务重启、Wi-Fi 断开/恢复、DHCP 变化、挂起/恢复和长时间心跳。不得通过记录完整认证包来证明成功。
 
-## 当前目标机验证顺序
+## 目标机验证顺序
 
-在 x86_64 Pop!_OS 目标机上先使用权限为 `0600` 的配置文件运行 `check-config` 和 `inspect-net`。确认接口、遮盖后的绑定地址和 MAC 选择符合预期后，显式执行 `probe --stage challenge --confirm-real-network`。只有 challenge 的脱敏结构与当前环境一致时，才手动继续 `stage=login`，最后执行单轮 `stage=full`。
+在 x86_64 Pop!_OS 目标机上先使用权限为 `0600` 的配置文件运行 `check-config` 和 `inspect-net`。确认接口、遮盖后的绑定地址和 MAC 选择符合预期后，显式执行 `probe --stage challenge --confirm-real-network`。只有 challenge 的脱敏结构与当前环境一致时，才手动继续 `stage=login`，最后执行 `stage=full`。
 
-probe 不应由 systemd 自动反复启动，也不应加入 NetworkManager dispatcher 或 sleep hook。现场结果只用于人工确认当前唯一 profile；失败时检查配置和 profile，不自动枚举替代常量。确认完成前，所有常量及本地源端口要求仍标记为 unverified。
+full probe 成功后先运行 `run --once`，确认一轮心跳与 logout，再启用 systemd。probe 不应由 systemd 自动反复启动，也不应加入 dispatcher 或 sleep hook。失败时检查配置和单一 profile，不自动枚举替代常量。
+
+当前 profile 仅为 **validated on current environment**：用户本人当前目标机、账号、JLU.PC 环境和当时服务端版本。部署文档不保存原始报文或任何敏感材料。

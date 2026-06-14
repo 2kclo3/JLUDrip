@@ -1,0 +1,30 @@
+[Unit]
+Description=JLU.PC DrCOM UDP authentication client
+Wants=network-online.target
+After=NetworkManager.service network-online.target
+
+[Service]
+Type=simple
+User=jludrip
+Group=jludrip
+ExecStart=/usr/local/bin/jludrip run --config /etc/jludrip/config.toml
+Restart=always
+RestartSec=5s
+TimeoutStopSec=8s
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+LimitCORE=0
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

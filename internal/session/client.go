@@ -36,6 +36,7 @@ type Config struct {
 	ExchangeTimeout           time.Duration
 	LogoutTimeout             time.Duration
 	SendKeep40Extra           bool
+	MaxHeartbeatRounds        int
 	Backoff                   *retry.Backoff
 	Random                    io.Reader
 	Logger                    Logger
@@ -90,6 +91,9 @@ func New(clientTransport transport.Transport, cfg Config) (*Client, error) {
 	}
 	if cfg.ExchangeTimeout <= 0 || cfg.LogoutTimeout <= 0 {
 		return nil, &ConfigError{Field: "exchange and logout timeouts must be positive"}
+	}
+	if cfg.MaxHeartbeatRounds < 0 {
+		return nil, &ConfigError{Field: "maximum heartbeat rounds must not be negative"}
 	}
 	if clientTransport.RemoteAddr() == nil {
 		return nil, &ConfigError{Field: "transport remote endpoint is required"}

@@ -30,9 +30,9 @@ func Inspect(name string) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
-	mac, err := HardwareAddress(iface)
-	if err != nil {
-		return Info{}, err
+	var mac net.HardwareAddr
+	if len(iface.HardwareAddr) == 6 {
+		mac = append(net.HardwareAddr(nil), iface.HardwareAddr...)
 	}
 	return Info{Name: iface.Name, Flags: iface.Flags, IPv4: addresses, MAC: mac}, nil
 }

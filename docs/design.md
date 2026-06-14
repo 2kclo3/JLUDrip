@@ -52,7 +52,7 @@ JLUDrip/
 | `reconnect.multiplier` | 可默认 | 否 | 默认 `2.0` |
 | `reconnect.jitter` | 可默认 | 否 | 默认 `0.2` |
 
-`[profile]` 当前支持且只支持：`name`、`challenge_version`、`auth_version`、`adapter_num`、`control_check`、`ip_dog`、`initial_keepalive_version`、`bind_local_port`、`local_port`。这些字段都有默认值但仍保持 unverified。配置解析采用严格模式，任何其他字段都会以完整 dotted name、文件、行号和列号报错。
+`[profile]` 当前支持且只支持：`name`、`challenge_version`、`auth_version`、`adapter_num`、`control_check`、`ip_dog`、`initial_keepalive_version`、`bind_local_port`、`local_port`。默认组合已在当前环境完成受控验证；任何常量或源端口模式改动都会回到 unverified。配置解析采用严格模式，任何其他字段都会以完整 dotted name、文件、行号和列号报错。
 
 TOML 双引号 basic string 与单引号 literal string 均受支持。解析错误不得回显源文件行内容，以免把 username 或 password 带入终端和日志。
 
@@ -95,7 +95,7 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 ## 错误分类
 
 - `ConfigError`：字段缺失、格式错误、接口不存在、MAC/IP 不匹配本机配置。启动失败。
-- `CredentialOrPolicyError`：密码错误、账号冻结、IP/MAC 绑定拒绝、客户端版本拒绝。记录脱敏原因，低频等待。
+- `CredentialOrPolicyError`：密码错误、账号冻结、IP/MAC 绑定拒绝、客户端版本拒绝。长期 `run` 按 `reconnect.max_delay` 低频等待；`--once` 明确返回错误。
 - `TransientNetworkError`：超时、网络不可达、DNS 暂时失败、接口未就绪。内部退避重连。
 - `ProtocolError`：短包、未知响应、状态不一致。有限重试后重建会话。
 - `InternalError`：不变量破坏。退出，由 systemd 拉起并保留可诊断日志。
@@ -129,10 +129,16 @@ Any -> Stopping -> BestEffortLogout -> Stopped
 - context 取消后进入 `Stopping`，仅在已有活动会话时执行短超时 best-effort logout。
 - fake server 只验证请求类型顺序与长度，不保存或输出认证字段内容。
 
-这些测试验证的是本项目内部状态机、取消和边界处理，不验证当前 JLU.PC 服务端协议。所有 profile 常量继续保持 unverified。
+这些测试只验证项目内部状态机、取消和边界处理。当前环境的 profile 状态来自用户提供的受控现场 probe 脱敏结果，不来自 fake server。
 
 ## 受控 Probe 实现状态
 
 `internal/probe` 在 session 长期运行路径之外提供一次性验证流程。CLI 必须显式选择阶段并为非 localhost 目标提供确认开关；probe 只使用配置中的单一 profile 和服务端端点。请求总数、总时限、I/O 时限及心跳轮数均有硬上限，清理型 logout 也是有界 best-effort 操作。
 
 结果模型只保存脱敏网络标识、响应类型、响应长度、耗时、错误类别和有限观察结论，不保存原始报文或会话材料。真实 UDP transport 可由 probe 使用，但自动测试仍只连接 localhost fake server。该实现用于验证当前 profile，不会自动搜索替代常量。
+
+## 正式 Run 模式
+
+`jludrip run` 使用同一 session 状态机长期执行 Challenge、Login、Heartbeat 和失败重连。SIGINT/SIGTERM 或 `--max-runtime` 取消 context 后执行有界 best-effort logout。`--once` 将心跳轮数限制为一轮，适合部署前短时确认；默认值 `0` 表示长期运行。
+
+启动阶段的 DNS、接口或 DHCP 未就绪会使用配置退避等待；源端口绑定冲突和配置错误明确退出。运行中连续三轮心跳失败会清空会话材料并重新认证。程序不 daemonize、不写 PID 文件、不执行 shell，systemd 只管理前台进程生命周期。

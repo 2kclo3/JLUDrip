@@ -1,0 +1,14 @@
+#!/bin/sh
+
+set -eu
+
+case "${1-}" in
+    pre)
+        systemctl stop --no-block jludrip.service >/dev/null || true
+        ;;
+    post)
+        systemctl try-restart jludrip.service >/dev/null || true
+        ;;
+esac
+
+exit 0

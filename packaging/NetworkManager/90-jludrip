@@ -1,0 +1,18 @@
+#!/bin/sh
+
+set -eu
+
+interface_file=/etc/jludrip/interface
+[ -r "$interface_file" ] || exit 0
+
+IFS= read -r target_interface < "$interface_file"
+[ -n "$target_interface" ] || exit 0
+[ "${1-}" = "$target_interface" ] || exit 0
+
+case "${2-}" in
+    up|dhcp4-change|connectivity-change)
+        systemctl try-restart jludrip.service >/dev/null
+        ;;
+esac
+
+exit 0

@@ -1,7 +1,8 @@
 # JLUDrip configuration example.
 #
-# The profile constants below are UNVERIFIED and require later on-site protocol
-# validation with the user's own authorized account and device.
+# The exact profile below is validated on the current environment described in
+# docs/protocol-notes.md. Other devices and future server versions must be
+# validated separately; changing a constant returns the profile to unverified.
 #
 # Store the real configuration with mode 0600. Do not put the password in
 # command-line arguments, logs, environment variables, or a systemd unit.
@@ -32,7 +33,7 @@ multiplier = 2.0
 jitter = 0.2
 
 [profile]
-name = "jlu-current-unverified"
+name = "jlu-current-validated"
 challenge_version = "0x6a"
 auth_version = "0x6a00"
 adapter_num = "0x05"
@@ -40,7 +41,7 @@ control_check = "0x20"
 ip_dog = "0x01"
 initial_keepalive_version = "0xdc02"
 bind_local_port = true
-# Whether the server requires source port 61440 is still unverified. When this
-# is true, a bind conflict is an error; JLUDrip will not fall back to a random
-# source port. Set false only as an explicit, single-profile test choice.
+# Source port 61440 worked in the validated current environment. When this is
+# true, a bind conflict is an error; JLUDrip will not fall back to a random
+# source port. Other environments must validate their own configuration.
 local_port = 61440

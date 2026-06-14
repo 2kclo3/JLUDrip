@@ -53,6 +53,24 @@ func NewUnverifiedProfile(
 	return profile, nil
 }
 
+func NewCurrentEnvironmentValidatedProfile(
+	name string,
+	challengeVersion byte,
+	authVersion Version,
+	adapterNum byte,
+	controlCheckStatus byte,
+	ipDog byte,
+	keepAliveVersion Version,
+	bindLocalPort bool,
+) (Profile, error) {
+	profile, err := NewUnverifiedProfile(name, challengeVersion, authVersion, adapterNum, controlCheckStatus, ipDog, keepAliveVersion, bindLocalPort)
+	if err != nil {
+		return Profile{}, err
+	}
+	profile.Verified = true
+	return profile, nil
+}
+
 func DefaultUnverifiedProfile() Profile {
 	profile, err := NewUnverifiedProfile(
 		"jlu-current-unverified",

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/2kclo3/JLUDrip/internal/config"
+	"github.com/2kclo3/JLUDrip/internal/protocol/drcomd"
 	"github.com/2kclo3/JLUDrip/internal/retry"
 	"github.com/2kclo3/JLUDrip/internal/session/sessiontest"
 	"github.com/2kclo3/JLUDrip/internal/transport"
@@ -91,12 +92,54 @@ func TestProbeFullSuccess(t *testing.T) {
 	if result.RequestCount != 8 {
 		t.Fatalf("RequestCount = %d", result.RequestCount)
 	}
-	if !result.ProfileUnverified {
-		t.Fatal("probe result incorrectly marked the profile as verified")
+	if result.ProfileStatus != "validated_on_current_environment" {
+		t.Fatal("probe result did not report the current-environment validation status")
+	}
+	if result.Keep40Type3.PacketType != "0x07" || result.Keep40Type3.KeepAliveType != "0x04" {
+		t.Fatalf("keep40 type3 metadata = %+v", result.Keep40Type3)
 	}
 	stats := server.Stats()
 	if stats.SuccessfulRounds != 1 || stats.Logouts != 1 {
 		t.Fatalf("stats = %+v", stats)
+	}
+}
+
+func TestModifiedProfileReturnsToUnverified(t *testing.T) {
+	cfg := testConfig()
+	cfg.Profile.AdapterNum = "0x03"
+	profile, err := ProfileFromConfig(cfg.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.Verified {
+		t.Fatal("modified profile was marked as validated")
+	}
+}
+
+func TestProbeResultKeepsRealBindIPInternalAndLabelsRedactedOutput(t *testing.T) {
+	input := Input{
+		Config:     testConfig(),
+		Profile:    drcomd.Profile{Name: "test", Verified: true},
+		Options:    testOptions(StageChallenge, 1),
+		ResolvedIP: net.IPv4(10, 100, 8, 9),
+		BindIP:     net.IPv4(10, 67, 18, 6),
+		MAC:        net.HardwareAddr{0x02, 0, 0, 0, 0, 1},
+		Now:        time.Now,
+	}
+	result := newResult(input)
+	if !input.BindIP.Equal(net.IPv4(10, 67, 18, 6)) {
+		t.Fatalf("internal bind IP changed: %s", input.BindIP)
+	}
+	if result.BindIPRedacted != "10.67.0.0/16" || result.ServerResolvedRedacted != "10.100.0.0/16" {
+		t.Fatalf("redacted addresses = bind %q server %q", result.BindIPRedacted, result.ServerResolvedRedacted)
+	}
+	var output bytes.Buffer
+	if err := result.WriteJSON(&output); err != nil {
+		t.Fatal(err)
+	}
+	text := output.String()
+	if strings.Contains(text, "10.67.18.6") || strings.Contains(text, `"bind_ip"`) || strings.Contains(text, `"server_resolved"`) {
+		t.Fatalf("ambiguous or complete address in output: %s", text)
 	}
 }
 
@@ -153,7 +196,8 @@ func TestProbeOutputIsRedacted(t *testing.T) {
 			lower := strings.ToLower(output.String())
 			for _, forbidden := range []string{
 				"synthetic-user", "test-pass", "02:00:00:00:00:01",
-				"127.0.0.1", "192.0.2.10", "salt", "tail", "md5a", "packet",
+				"127.0.0.1", "192.0.2.10", "salt", "tail", "md5a",
+				"raw_packet", "packet_hex", "raw_response",
 			} {
 				if strings.Contains(lower, forbidden) {
 					t.Fatalf("output contains forbidden value %q: %s", forbidden, output.String())

@@ -68,7 +68,7 @@ JLUDrip 只完成用户本人账号的正常校园网认证。项目不得加入
 
 第三阶段集成测试只允许连接测试进程创建的 `127.0.0.1` 随机 UDP 端口。fake server 使用人工合成响应，不包含真实账号、MAC、IP、salt、tail 或抓包，也不会记录收到的完整请求。
 
-真实 UDP transport 虽已实现，但 CLI 的 `run` 仍不可用于部署，不会由默认测试连接配置中的认证服务器。localhost 测试通过不表示任何 unverified profile 常量已获现场确认。
+自动化测试只连接 localhost fake server。正式 `run` 已启用，但只读取显式配置并只连接配置解析出的单一服务端；本阶段实现和测试没有由 Codex 访问真实 JLU.PC 服务。
 
 ## systemd 加固建议
 
@@ -99,3 +99,11 @@ UMask=0077
 每次 probe 同时受总请求数、总时限、单次 I/O 时限和最多三轮心跳约束。`full` 最多执行一次 Challenge/Login、有限心跳和有界 best-effort logout，不进入长期循环。JSON 与文本输出只包含响应类型、长度、耗时、错误类别和遮盖后的网络标识；不保存原始请求、原始响应或会话材料。
 
 真实 probe 输出也应按敏感数据处理。提交 issue、文档或版本库前必须人工审查，不得包含凭据、完整网络标识、原始报文或可用于离线分析认证的信息。
+
+## Run 与部署边界
+
+`run` 是前台长期模式，不 daemonize、不写 PID 文件、不执行 shell，也不读取配置之外的用户文件。日志只包含状态、错误分类、退避时长、接口名和明确标注为 redacted 的网络标识。SIGINT/SIGTERM 触发 context 取消和有界 best-effort logout。
+
+安装脚本是管理员显式执行的部署工具，不属于客户端运行时。它不写入凭据、不覆盖已有配置、不执行 probe，且默认不启动认证。dispatcher 只读取不含凭据的 `/etc/jludrip/interface`，sleep hook 不读取任何配置；两者只调用固定的 `systemctl` 操作。
+
+当前 profile 的 `validated on current environment` 状态仅来自用户提供的脱敏现场结论。它不表示可以绕过认证、账号策略、IP/MAC 绑定或设备限制。修改已验证常量后状态自动回到 unverified。

@@ -79,7 +79,7 @@ func Default() Config {
 			Jitter:       0.2,
 		},
 		Profile: ProfileConfig{
-			Name:                    "jlu-current-unverified",
+			Name:                    "jlu-current-validated",
 			ChallengeVersion:        "0x6a",
 			AuthVersion:             "0x6a00",
 			AdapterNum:              "0x05",
@@ -94,7 +94,7 @@ func Default() Config {
 
 func (c Config) String() string {
 	return fmt.Sprintf(
-		"server=%s port=%d username=%s password=%s interface=%s bind_ip=%s mac=%s hostname=%s os_info=%s heartbeat_interval=%s profile=%s(unverified)",
+		"server=%s port=%d username=%s password=%s interface=%s bind_ip=%s mac=%s hostname=%s os_info=%s heartbeat_interval=%s profile=%s",
 		redactServer(c.Server),
 		c.Port,
 		securelog.RedactUsername(c.Username),

@@ -16,6 +16,9 @@ func (c *Client) heartbeatLoop(ctx context.Context) error {
 		err := c.heartbeatRound(ctx)
 		if err == nil {
 			failures = 0
+			if c.config.MaxHeartbeatRounds > 0 && c.material.heartbeatRounds >= c.config.MaxHeartbeatRounds {
+				return nil
+			}
 		} else {
 			if errors.Is(err, context.Canceled) {
 				return err

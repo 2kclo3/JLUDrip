@@ -43,13 +43,31 @@ func TestResolveBindIPv4(t *testing.T) {
 	}
 }
 
+func TestResolveBindIPv4PreservesHostAddress(t *testing.T) {
+	host, network, err := net.ParseCIDR("10.67.18.6/17")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if network.String() != "10.67.0.0/17" {
+		t.Fatalf("network = %s", network)
+	}
+	info := Info{IPv4: []net.IP{host}}
+	resolved, err := ResolveBindIPv4(info, "auto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resolved.Equal(host) || resolved.String() != "10.67.18.6" {
+		t.Fatalf("resolved bind IP = %s", resolved)
+	}
+}
+
 func TestInspectLoopbackWhenAvailable(t *testing.T) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		t.Skipf("interfaces unavailable: %v", err)
 	}
 	for _, iface := range interfaces {
-		if iface.Flags&net.FlagLoopback == 0 || len(iface.HardwareAddr) != 6 {
+		if iface.Flags&net.FlagLoopback == 0 {
 			continue
 		}
 		if _, err := Inspect(iface.Name); err != nil {

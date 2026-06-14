@@ -14,8 +14,7 @@
 
 - **已确认**：协议使用 IPv4 UDP；JLU 参考实现的服务端端口均为 `61440`。
 - **已确认**：每次接收都必须校验来源地址与配置解析出的服务端地址，忽略其他来源的数据报。
-- **高可信**：传统客户端绑定本地 UDP `61440`；旧 Go 实现使用连接式 UDP 和临时本地端口也声称可工作。
-- **待实测**：当前 JLU.PC 是否强制要求源端口为 `61440`。第一版应默认绑定 `bind_ip:61440`，并将“地址已占用”作为清晰错误报告。
+- **当前环境已验证**：绑定本地 UDP `61440` 的当前 profile 可完成完整流程；这不证明服务端强制要求该端口，也不证明随机源端口在其他环境可用。
 - 推荐单次 I/O 超时从 `3s` 起步；Java JLU 实现使用 `10s`。最终值需在无线网络实测后确定。
 
 ## 状态机总览
@@ -61,7 +60,7 @@ Online -> Challenge -> Logout -> Disconnected
 - JLU `newclient.py`/Python 3 移植使用 `0x09`，并配置 `AUTH_VERSION=0x68 0x00`。
 - 通用 dogcom 使用 `AUTH_VERSION` 的首字节构造 challenge，并包含 JLU 兼容分支。
 
-因此 challenge 版本字节不能在文档阶段定死；首个兼容 profile 暂以较新的 JLU Java/Go 组合为候选，必须由真实账号和当前网络实测确认。
+当前 profile 使用 `0x6a`，已在本文“Current environment validation”所述环境完成受控验证。其他候选值不会被自动尝试。
 
 ## Login
 
@@ -75,14 +74,14 @@ Online -> Challenge -> Logout -> Disconnected
 | 用户名长度加 20 | 头部长度字段 | 已确认 |
 | `MD5(0x03,0x01,salt,password)` | `md5a` | 已确认 |
 | 36 字节用户名区 | 右侧补零 | 已确认 |
-| control check | JLU 实现通常为 `0x20` | 高可信 |
-| adapter number | 参考值有 `0x03`、`0x05` | 待实测 |
+| control check | 当前 profile 为 `0x20` | 当前环境已验证 |
+| adapter number | 当前 profile 为 `0x05` | 当前环境已验证 |
 | `md5a[0:6] XOR MAC` | MAC 绑定字段 | 已确认 |
 | `MD5(0x01,password,salt,4*0x00)` | `md5b` | 已确认 |
 | IP 数量和最多 4 个 IPv4 | JLU 实现只发送一个，其余补零 | 已确认 |
 | 前缀 MD5 的前 8 字节 | `md5c` | 已确认 |
 | hostname/DNS/DHCP/OS 信息 | 固定长度主机信息区 | 高可信 |
-| auth version / ROR / checksum / MAC | 扩展认证区 | 高可信，常量待实测 |
+| auth version / ROR / checksum / MAC | 当前 profile 使用 auth `0x6a00` | 当前环境已验证该组合成功 |
 
 客户端 IP 应优先使用 challenge 响应中的 `response[20:24]`，而不是盲信启动前探测的本地地址。`bind_ip` 用于选择本地套接字，协议包中的客户端 IP 则以服务端返回值为准。
 
@@ -132,12 +131,12 @@ keep38 -> [keep40_extra] -> keep40 type 1 -> keep40 type 3 -> wait 20s
 ### keep40 type 1
 
 - 请求长度 40 字节，类型为 `0x01`，携带动态 `keepAliveVersion`。
-- 响应类型通常为 `0x02`。
+- 外层包类型为 `0x07`，内层 keepalive 类型通常为 `0x02`。
 - **已确认**：响应 `[16:20]` 是 4 字节 `tail2`，紧接着的 type 3 请求需要使用。
 
 ### keep40 type 3
 
-- 请求长度 40 字节，类型为 `0x03`，响应类型通常为 `0x04`。
+- 请求长度 40 字节，类型为 `0x03`；响应外层包类型为 `0x07`，内层 keepalive 类型为 `0x04`。
 - 携带 `tail2`、校验字段和 challenge 返回的客户端 IPv4。
 - 通用 Python 版本曾将 CRC 填零；JLU Java/Go 实现计算 16 位异或结果乘以 711 后放入 4 字节区。
 - **待实测**：当前 JLU 服务端是否严格校验 CRC。实现应支持正确计算，不依赖“填零也能过”的宽松行为。
@@ -171,20 +170,18 @@ keep38 -> [keep40_extra] -> keep40 type 1 -> keep40 type 3 -> wait 20s
 
 退避建议为 `1s, 2s, 4s, 8s ...`，默认上限 `60s`，加入小幅随机抖动；网络恢复事件可立即唤醒等待，但仍要防止重启风暴。
 
-## 待现场验证清单
+## 仍需验证的边界
 
 1. `auth.jlu.edu.cn` 当前解析地址、是否存在多地址，以及服务器是否允许 DNS 名称长期使用。
-2. challenge 第 5 字节应使用 `0x68`、`0x6a`、`0x09` 还是与 auth version 的其他组合。
-3. `ADAPTERNUM` 当前应为 `0x03` 还是 `0x05`。
-4. 登录扩展区的固定 40 字节标识、末尾随机字节和精确包长。
-5. 本地源端口是否必须为 `61440`。
-6. keep38 响应的实际长度、随机值回显和 IP 字段含义。
-7. keep40 extra 的首次/周期要求及长响应处理。
-8. type 3 CRC 是否强制校验，字节序是否与 Java/Go 参考一致。
-9. 心跳间隔允许范围；`20s` 是否仍是当前稳定值。
-10. Wi-Fi 重新关联、DHCP 地址变化、挂起恢复后旧会话的服务端行为。
-11. 密码超过 16 字节、非 ASCII 凭据和用户名长度边界。
-12. logout 是否必须使用新 challenge，以及服务端无响应时的容错。
+2. 登录扩展区的固定客户端标识在其他服务端版本上的兼容性。
+3. 本地源端口是否“必须”为 `61440`；当前只确认该模式成功。
+4. keep38 随机值回显和服务端观察 IP 字段的完整语义。
+5. keep40 extra 的长期周期要求；当前只确认首次 extra 成功。
+6. type 3 CRC 是否被服务端强制校验；当前算法成功不等于零值或其他算法也会被拒绝。
+7. 心跳间隔允许范围及 `20s` 的长期稳定性。
+8. Wi-Fi 重新关联、DHCP 地址变化、挂起恢复后的长期恢复行为。
+9. 密码超过 16 字节、非 ASCII 凭据和用户名长度边界。
+10. logout 在服务端无响应时的实际会话清理行为。
 
 ## 合成测试说明
 
@@ -194,6 +191,25 @@ keep38 -> [keep40_extra] -> keep40 type 1 -> keep40 type 3 -> wait 20s
 
 `jludrip probe` 现可对配置中的唯一 profile 做有界验证。默认只执行 Challenge；`login`、`heartbeat`、`logout` 和 `full` 必须由用户手动选择。`full` 不启动长期心跳，只完成有限步骤并尝试有界 logout。失败时不会自动切换 challenge version、auth version、adapter、源端口模式、MAC、IP 或客户端标识。
 
-probe 只记录脱敏元数据和结构化结论，例如响应类型、长度、耗时及错误类别，不保留原始数据报。即使 localhost fake server 全部通过，以下内容仍为 **unverified**：challenge version、auth version、adapter number、control check status、IP dog、初始 keepalive version、固定 OS/客户端标识区、本地源端口 `61440` 要求、keep40 extra 策略、type 3 CRC 兼容性、心跳间隔及服务端实际响应布局。
+probe 只记录脱敏元数据和结构化结论，例如外层 `packet_type`、keep40 内层 `keepalive_type`、长度、耗时及错误类别，不保留原始数据报。地址字段使用 `server_resolved_redacted` 和 `bind_ip_redacted`，显示的是遮盖后的网段，不是 UDP 实际绑定的 network address；内部 socket 始终使用真实 host IPv4。
 
-只有用户在本人授权的当前 JLU.PC 环境中按 challenge 到 full 的顺序完成实测，并人工审查脱敏结果后，文档才能记录“validated on current environment”。该表述也不代表对其他校区、网络升级或未来环境永久有效。
+## Current environment validation
+
+当前 profile 状态为 **validated on current environment**。验证范围仅限用户本人授权的当前 Pop!_OS 目标机、当前 JLU.PC 环境、当前账号和当时服务端版本。没有保存或提交原始报文、完整 IP/MAC、账号、密码、salt、摘要或会话 token。
+
+已验证的精确配置组合为 challenge version `0x6a`、auth version `0x6a00`、adapter `0x05`、control check `0x20`、IP dog `0x01`、初始 keepalive version `0xdc02`、`bind_local_port=true`、`local_port=61440`，以及当前实现中的固定 OS/客户端标识区。
+
+脱敏结论：
+
+| 阶段 | 当前环境结果 |
+| --- | --- |
+| challenge | 外层包类型 `0x02`，响应长度 `76` |
+| login | 外层包类型 `0x04`，响应长度 `45` |
+| keep38 | 成功，外层包类型 `0x07`，响应长度 `72` |
+| keep40 extra | 成功，外层包类型 `0x07`，响应长度 `272` |
+| keep40 type 1 | 成功，外层包类型 `0x07`，内层 keepalive 类型 `0x02`，响应长度 `40` |
+| keep40 type 3 | 成功，外层包类型 `0x07`，内层 keepalive 类型 `0x04`，响应长度 `40` |
+| logout | 外层包类型 `0x04`，响应长度 `25` |
+| heartbeat | 连续完成 `3` 轮受控 probe |
+
+该状态不代表其他校区、其他设备、其他账号、未来网络升级或不同服务端版本永久兼容，更不代表任何绕过认证或设备限制能力。若用户修改 challenge/auth/adapter/control/IP dog/初始 keepalive 常量或源端口模式，程序会将该组合重新标记为 `unverified`，且不会自动枚举替代值。

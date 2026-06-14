@@ -8,13 +8,14 @@ import (
 )
 
 type AttemptResult struct {
-	Attempted    bool   `json:"attempted"`
-	Success      bool   `json:"success"`
-	DurationMS   int64  `json:"duration_ms"`
-	ResponseType string `json:"response_type,omitempty"`
-	ResponseLen  int    `json:"response_len,omitempty"`
-	ErrorClass   string `json:"error_class,omitempty"`
-	ErrorMessage string `json:"error_message,omitempty"`
+	Attempted     bool   `json:"attempted"`
+	Success       bool   `json:"success"`
+	DurationMS    int64  `json:"duration_ms"`
+	PacketType    string `json:"packet_type,omitempty"`
+	KeepAliveType string `json:"keepalive_type,omitempty"`
+	ResponseLen   int    `json:"response_len,omitempty"`
+	ErrorClass    string `json:"error_class,omitempty"`
+	ErrorMessage  string `json:"error_message,omitempty"`
 }
 
 type Observation struct {
@@ -22,15 +23,15 @@ type Observation struct {
 }
 
 type Result struct {
-	StartedAt        time.Time `json:"started_at"`
-	FinishedAt       time.Time `json:"finished_at"`
-	StageRequested   string    `json:"stage_requested"`
-	ServerConfigured string    `json:"server"`
-	ServerResolved   string    `json:"server_resolved"`
-	Port             int       `json:"port"`
-	Interface        string    `json:"interface"`
-	BindIPRedacted   string    `json:"bind_ip"`
-	MACRedacted      string    `json:"mac"`
+	StartedAt              time.Time `json:"started_at"`
+	FinishedAt             time.Time `json:"finished_at"`
+	StageRequested         string    `json:"stage_requested"`
+	ServerConfigured       string    `json:"server"`
+	ServerResolvedRedacted string    `json:"server_resolved_redacted"`
+	Port                   int       `json:"port"`
+	Interface              string    `json:"interface"`
+	BindIPRedacted         string    `json:"bind_ip_redacted"`
+	MACRedacted            string    `json:"mac_redacted"`
 
 	Challenge   AttemptResult `json:"challenge"`
 	Login       AttemptResult `json:"login"`
@@ -41,7 +42,7 @@ type Result struct {
 	Logout      AttemptResult `json:"logout"`
 
 	ProfileName       string `json:"profile"`
-	ProfileUnverified bool   `json:"profile_unverified"`
+	ProfileStatus     string `json:"profile_status"`
 	RequestCount      int    `json:"request_count"`
 	TimedOut          bool   `json:"timed_out"`
 	FinalState        string `json:"final_state"`
@@ -58,11 +59,11 @@ func (r Result) WriteJSON(w io.Writer) error {
 }
 
 func (r Result) WriteHuman(w io.Writer) error {
-	if _, err := fmt.Fprintf(w, "probe stage=%s state=%s profile=%s (unverified)\n", r.StageRequested, r.FinalState, r.ProfileName); err != nil {
+	if _, err := fmt.Fprintf(w, "probe stage=%s state=%s profile=%s status=%s\n", r.StageRequested, r.FinalState, r.ProfileName, r.ProfileStatus); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(w, "server=%s port=%d interface=%s bind_ip=%s mac=%s requests=%d\n",
-		r.ServerConfigured, r.Port, r.Interface, r.BindIPRedacted, r.MACRedacted, r.RequestCount); err != nil {
+	if _, err := fmt.Fprintf(w, "server=%s server_resolved_redacted=%s port=%d interface=%s bind_ip_redacted=%s mac_redacted=%s requests=%d\n",
+		r.ServerConfigured, r.ServerResolvedRedacted, r.Port, r.Interface, r.BindIPRedacted, r.MACRedacted, r.RequestCount); err != nil {
 		return err
 	}
 	for _, attempt := range []struct {
@@ -80,11 +81,12 @@ func (r Result) WriteHuman(w io.Writer) error {
 		if !attempt.result.Attempted {
 			continue
 		}
-		if _, err := fmt.Fprintf(w, "%s success=%t duration_ms=%d response_type=%s response_len=%d error_class=%s\n",
+		if _, err := fmt.Fprintf(w, "%s success=%t duration_ms=%d packet_type=%s keepalive_type=%s response_len=%d error_class=%s\n",
 			attempt.name,
 			attempt.result.Success,
 			attempt.result.DurationMS,
-			attempt.result.ResponseType,
+			attempt.result.PacketType,
+			attempt.result.KeepAliveType,
 			attempt.result.ResponseLen,
 			attempt.result.ErrorClass,
 		); err != nil {

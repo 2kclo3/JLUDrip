@@ -19,7 +19,7 @@ multiplier = 2.0
 jitter = 0.2
 
 [profile]
-name = "jlu-current-unverified"
+name = "jlu-current-validated"
 challenge_version = "0x6a"
 auth_version = "0x6a00"
 adapter_num = "0x05"
