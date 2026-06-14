@@ -113,7 +113,7 @@ ProtectHome=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_INET
+RestrictAddressFamilies=AF_INET AF_UNIX
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
@@ -138,7 +138,7 @@ sudo ./scripts/install-popos.sh --binary ./dist/jludrip-linux-amd64 \
 dispatcher hook 的职责很窄：当目标接口发生 `up`、`dhcp4-change` 或 `connectivity-change` 时，执行：
 
 ```bash
-systemctl try-restart jludrip.service
+systemctl try-restart --no-block jludrip.service >/dev/null 2>&1 || true
 ```
 
 对于 `down` 事件可选择停止或重启后让程序进入等待网络状态。首版建议只在接口恢复或地址变化时重启，以便重新绑定地址并清空旧会话。
@@ -159,7 +159,7 @@ NetworkManager dispatcher 通常以 root 运行，因此脚本必须由 root 拥
 挂起前网络通常不可用，强行 logout 不可靠。sleep hook 设计为：
 
 - `pre`：可选地停止服务，给进程一个短暂的 best-effort logout 机会。
-- `post`：`systemctl try-restart jludrip.service`，强制重新探测接口、Challenge 和 Login。
+- `post`：`systemctl try-restart --no-block jludrip.service >/dev/null 2>&1 || true`，强制重新探测接口、Challenge 和 Login。
 
 hook 同样不接触凭据。若验证发现 NetworkManager 已稳定产生恢复事件，可保留 sleep hook 作为明确的恢复兜底。
 

@@ -13,7 +13,7 @@ IFS= read -r target_interface < "$interface_file"
 # target SSID gating and must not rely on dispatcher output for safety.
 case "${2-}" in
     up|dhcp4-change|connectivity-change)
-        systemctl try-restart jludrip.service >/dev/null
+        systemctl try-restart --no-block jludrip.service >/dev/null 2>&1 || true
         ;;
 esac
 
